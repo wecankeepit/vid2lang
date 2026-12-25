@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "start": {
+      "type": "string",
+      "pattern": "^\\d{1,3}:[0-5]\\d(:[0-5]\\d)?$",
+      "description": "Chapter start, MM:SS, relative to the start of the video"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short chapter title"
+    },
+    "gist": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One line on what happens in this chapter"
+    }
+  },
+  "required": [
+    "start",
+    "title",
+    "gist"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/chapter.schema.json",
+  "title": "chapter",
+  "description": "A single chapter entry"
+}

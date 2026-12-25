@@ -1,0 +1,585 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "visible": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What is on screen, one or two sentences. Never speech."
+          },
+          "camera": {
+            "type": "object",
+            "properties": {
+              "size": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "extreme_wide",
+                      "wide",
+                      "medium",
+                      "close",
+                      "extreme_close",
+                      "insert"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "angle": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "eye_level",
+                      "high",
+                      "low",
+                      "overhead",
+                      "dutch"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "movement": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "pan",
+                      "tilt",
+                      "zoom",
+                      "track",
+                      "handheld",
+                      "other"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "transition_in": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "cut",
+                      "dissolve",
+                      "fade",
+                      "wipe",
+                      "none"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "size",
+              "angle",
+              "movement",
+              "transition_in"
+            ],
+            "additionalProperties": false
+          },
+          "movers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "A movers[].id"
+                },
+                "doing": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                },
+                "attention": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                },
+                "manner": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                },
+                "travel": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                },
+                "speaking": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "One short phrase; the empty string when certainty is cannot_tell"
+                    },
+                    "certainty": {
+                      "type": "string",
+                      "enum": [
+                        "clear",
+                        "unsure",
+                        "cannot_tell"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "certainty"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "doing",
+                "position",
+                "attention",
+                "manner",
+                "travel",
+                "speaking"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "visible",
+          "camera",
+          "movers"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "movers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "m1, m2, …"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "person",
+              "animal",
+              "machine",
+              "object",
+              "group"
+            ]
+          },
+          "group_size": {
+            "description": "For a group only: a rough size in words",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "look": {
+            "type": "string",
+            "minLength": 1
+          },
+          "first_seen": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "manner": {
+            "type": "object",
+            "properties": {
+              "energy": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "One short phrase; the empty string when certainty is cannot_tell"
+                  },
+                  "certainty": {
+                    "type": "string",
+                    "enum": [
+                      "clear",
+                      "unsure",
+                      "cannot_tell"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "certainty"
+                ],
+                "additionalProperties": false
+              },
+              "tempo": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "One short phrase; the empty string when certainty is cannot_tell"
+                  },
+                  "certainty": {
+                    "type": "string",
+                    "enum": [
+                      "clear",
+                      "unsure",
+                      "cannot_tell"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "certainty"
+                ],
+                "additionalProperties": false
+              },
+              "weight": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "One short phrase; the empty string when certainty is cannot_tell"
+                  },
+                  "certainty": {
+                    "type": "string",
+                    "enum": [
+                      "clear",
+                      "unsure",
+                      "cannot_tell"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "certainty"
+                ],
+                "additionalProperties": false
+              },
+              "hesitation": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "One short phrase; the empty string when certainty is cannot_tell"
+                  },
+                  "certainty": {
+                    "type": "string",
+                    "enum": [
+                      "clear",
+                      "unsure",
+                      "cannot_tell"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "certainty"
+                ],
+                "additionalProperties": false
+              },
+              "comic_timing": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "One short phrase; the empty string when certainty is cannot_tell"
+                  },
+                  "certainty": {
+                    "type": "string",
+                    "enum": [
+                      "clear",
+                      "unsure",
+                      "cannot_tell"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "certainty"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "energy",
+              "tempo",
+              "weight",
+              "hesitation",
+              "comic_timing"
+            ],
+            "additionalProperties": false
+          },
+          "facing": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "One short phrase; the empty string when certainty is cannot_tell"
+              },
+              "certainty": {
+                "type": "string",
+                "enum": [
+                  "clear",
+                  "unsure",
+                  "cannot_tell"
+                ]
+              }
+            },
+            "required": [
+              "text",
+              "certainty"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "group_size",
+          "label",
+          "look",
+          "first_seen",
+          "manner",
+          "facing"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "e1, e2, …"
+          },
+          "shot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Index into shots, from 0"
+          },
+          "mover": {
+            "description": "A movers[].id, or null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds, or null for a point event"
+          },
+          "time_basis": {
+            "type": "string",
+            "enum": [
+              "clock",
+              "shot_boundary",
+              "transcript_line",
+              "order_only"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "shot",
+          "mover",
+          "what",
+          "start",
+          "end",
+          "time_basis"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "on_screen_text": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exactly as it appears, in its original script"
+          },
+          "start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0
+          },
+          "time_basis": {
+            "type": "string",
+            "enum": [
+              "clock",
+              "shot_boundary",
+              "transcript_line",
+              "order_only"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "start",
+          "end",
+          "time_basis"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "shots",
+    "movers",
+    "events",
+    "on_screen_text"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/eyes-v1.schema.json",
+  "title": "eyes-v1",
+  "description": "eyes.v1: one range window, picture only (step D). The model's answer, not the API's document"
+}

@@ -1,0 +1,76 @@
+# Cloud Run job for the forced aligner.
+#
+# Private by construction: a job has no HTTP surface and no ingress setting, so there is nothing
+# for an anonymous caller to reach. What makes it private in practice is that only the worker's
+# service account holds `run.jobs.run` on it -- see `iam` below, which is documentation of the
+# bindings to create, not something `gcloud run jobs replace` applies.
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: vid2lang-aligner
+  namespace: vid2lang
+  labels:
+    cloud.googleapis.com/location: us-central1
+spec:
+  template:
+    spec:
+      parallelism: 1
+      taskCount: 1
+      template:
+        spec:
+          # One execution aligns every part of one video, so a task may run for minutes.
+          timeoutSeconds: 1800
+          # Exit 0 on an untimed part is deliberate (see job.py), so a retry would only repeat
+          # work that already recorded its outcome.
+          maxRetries: 0
+          serviceAccountName: vid2lang-aligner@your-project-id.iam.gserviceaccount.com
+          containers:
+            - image: us-central1-docker.pkg.dev/vid2lang/aligner/aligner:latest
+              resources:
+                limits:
+                  cpu: "2"
+                  # 8Gi, not 4Gi, since 2026-12-16. A 20-minute part needs about 2.1 GiB for
+                  # the backtrack matrix alone and this part's memory has been underestimated
+                  # twice: once by reading a sampled Cloud Run metric (54%) as a peak, and
+                  # once by sizing the Viterbi before the full dp matrix was dropped. The
+                  # extra 4 GiB costs under a cent per audio-hour, which is not worth a third
+                  # mistake. Production was set to 8Gi first; this file follows it.
+                  memory: 8Gi
+              env:
+                # Both are set per execution with --update-env-vars overrides.
+                - name: ALIGNER_MANIFEST
+                  value: ""
+                - name: ALIGNER_RESULT
+                  value: ""
+                - name: ALIGNER_MODEL_DIR
+                  value: /models/wav2vec2-base-960h
+
+# --- bindings to create, applied separately -------------------------------------------------
+# Asserted by tests/test_deploy.py, because an IAM setting that is right today and wrong after a
+# console click is exactly what a test should hold.
+#
+# NOT APPLIED BY `gcloud run jobs replace`, which rejects this key. It is created separately and
+# recorded here so the tests have something to hold; the deployed job was made from this file
+# with this section stripped.
+iam:
+  # Only the worker may start the job. NOTHING public.
+  #
+  # `jobsExecutorWithOverrides`, NOT `run.invoker`. Every execution sets `ALIGNER_MANIFEST` and
+  # `ALIGNER_RESULT` as env overrides, and that needs `run.jobs.runWithOverrides`, which
+  # `roles/run.invoker` does not include -- checked, not assumed:
+  #   roles/run.invoker                    -> run.instances.invoke, run.jobs.run, run.routes.invoke
+  #   roles/run.jobsExecutorWithOverrides  -> run.executions.cancel, run.jobs.run,
+  #                                           run.jobs.runWithOverrides
+  # So the original spec here would have failed on the first execution, and failed in a way that
+  # reads as a broken job rather than a missing permission.
+  #
+  # It also carries `run.executions.cancel`, which is wider than we need. Accepted: there is no
+  # predefined role with overrides and no cancel, and a custom role for one permission is more
+  # moving parts than the risk justifies.
+  run.jobsExecutorWithOverrides:
+    - serviceAccount:vid2lang-worker@your-project-id.iam.gserviceaccount.com
+  # The job's own identity, for reading the audio and writing the result.
+  storage.objectViewer:
+    - serviceAccount:vid2lang-aligner@your-project-id.iam.gserviceaccount.com
+  storage.objectCreator:
+    - serviceAccount:vid2lang-aligner@your-project-id.iam.gserviceaccount.com

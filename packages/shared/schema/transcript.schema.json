@@ -1,0 +1,559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "enum": [
+        "youtube_manual",
+        "youtube_auto",
+        "whisper_large_v3",
+        "whisper_medium",
+        "whisper_small",
+        "whisper_base",
+        "whisper_tiny",
+        "gemini_nonverbatim",
+        "none_no_speech",
+        "audio_transcript"
+      ]
+    },
+    "language": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "validation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "manualAccepted": {
+              "type": "boolean"
+            },
+            "checks": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "passed",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "droppedSegments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "startSeconds": {
+                    "type": "number"
+                  },
+                  "endSeconds": {
+                    "type": "number"
+                  },
+                  "words": {
+                    "type": "number"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text",
+                  "startSeconds",
+                  "endSeconds",
+                  "words",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "droppedSegmentCount": {
+              "type": "number"
+            },
+            "repairedWindows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "startSeconds": {
+                    "type": "number"
+                  },
+                  "endSeconds": {
+                    "type": "number"
+                  },
+                  "autoWords": {
+                    "type": "number"
+                  },
+                  "hintedWords": {
+                    "type": "number"
+                  },
+                  "repairedWords": {
+                    "type": "number"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "startSeconds",
+                  "endSeconds",
+                  "autoWords",
+                  "hintedWords",
+                  "repairedWords",
+                  "accepted"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "longSegments": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "number"
+                },
+                "longestSeconds": {
+                  "type": "number"
+                },
+                "wordsPerSecond": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": [
+                "count",
+                "longestSeconds",
+                "wordsPerSecond"
+              ],
+              "additionalProperties": false
+            },
+            "speechCoverage": {
+              "type": "object",
+              "properties": {
+                "speechSeconds": {
+                  "type": "number"
+                },
+                "coveredWindows": {
+                  "type": "number"
+                },
+                "totalWindows": {
+                  "type": "number"
+                },
+                "uncoveredWindows": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "startSeconds": {
+                        "type": "number"
+                      },
+                      "endSeconds": {
+                        "type": "number"
+                      },
+                      "speechSeconds": {
+                        "type": "number"
+                      },
+                      "words": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "startSeconds",
+                      "endSeconds",
+                      "speechSeconds",
+                      "words"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "speechSeconds",
+                "coveredWindows",
+                "totalWindows",
+                "uncoveredWindows"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "manualAccepted",
+            "checks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "translation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "language": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "generated_at": {
+              "type": "string"
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "index",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "language",
+            "model",
+            "generated_at",
+            "segments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "start_seconds",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "alignment": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "parts": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "partId": {
+                    "type": "string"
+                  },
+                  "timed": {
+                    "type": "boolean"
+                  },
+                  "offsetSeconds": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "coverage": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "coverageWhy": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "longestMissingRun": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "longestMissingAt": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "partId",
+                  "timed"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "parts"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "transcription": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "via": {
+              "type": "string"
+            },
+            "parts": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "number"
+                  },
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "answeredBy": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "timed": {
+                    "type": "boolean"
+                  },
+                  "schemaOk": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "repaired": {
+                    "type": "boolean"
+                  },
+                  "segments": {
+                    "type": "number"
+                  },
+                  "words": {
+                    "type": "number"
+                  },
+                  "costUsd": {
+                    "type": "number"
+                  },
+                  "jobId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "requestId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "wallSeconds": {
+                    "type": "number"
+                  },
+                  "paidLeg": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "measuredBudgetUsd": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "index",
+                  "start",
+                  "end",
+                  "timed",
+                  "costUsd"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "seams": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "time",
+                      "none"
+                    ]
+                  },
+                  "between": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "matchedWords": {
+                    "type": "number"
+                  },
+                  "droppedWordsLeft": {
+                    "type": "number"
+                  },
+                  "droppedWordsRight": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "method"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "costUsd": {
+              "type": "number"
+            },
+            "paid": {
+              "type": "boolean"
+            },
+            "untimedParts": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "droppedByFilter": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "via",
+            "parts",
+            "seams",
+            "costUsd",
+            "paid",
+            "untimedParts"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "source",
+    "segments"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/transcript.schema.json",
+  "title": "transcript",
+  "description": "The primary transcript: captions or the audio route, never the engine"
+}

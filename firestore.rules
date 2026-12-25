@@ -1,0 +1,208 @@
+rules_version = '2';
+
+// vid2lang is single-user by design. Nothing is world-readable and nothing is
+// client-writable except a user's own settings: jobs, runs, tasks, and reports are all
+// written by Cloud Functions and by the local worker, both of which use admin credentials
+// and bypass these rules entirely. So the rules only need to answer one question — may
+// this signed-in account read? — and the answer is the allowlist flag on its own user doc.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function allowlisted() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowlisted == true;
+    }
+
+    // A user reads their own profile and may change their own settings. `allowlisted` is
+    // never client-writable: it is set out of band, which is what makes it a gate.
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, delete: if false;
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.allowlisted == resource.data.allowlisted
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['settings', 'displayName', 'lastSeenAt'])
+        && spendCapIsSane(request.resource.data)
+        && (resource.data.get('owner', false) == true
+            || ownerOnlySettingsUnchanged(request.resource.data, resource.data));
+    }
+
+    // The owner's own spend cap choice for a user is a number in dollars, from nothing to ten
+    // thousand. A rule that checked only presence would store any string or a cap of a billion.
+    function spendCapIsSane(data) {
+      return !('settings' in data)
+        || !(data.settings is map)
+        || !('spendCapUsd' in data.settings)
+        || (data.settings.spendCapUsd is number
+            && data.settings.spendCapUsd >= 0
+            && data.settings.spendCapUsd <= 10000);
+    }
+
+    /**
+     * Settings that touch the shared mini, the owner's Drive or the owner's pot: Drive folder
+     * and copy, upload retention, the transcription limits, the report language, the shared
+     * spend cap. They are read from the owner's document by everything that uses them, so a
+     * value written anywhere else is dormant at best and, on a non-owner, a claim to a
+     * resource that is not theirs. A non-owner may write any other setting but may not change
+     * these; the owner may change all of them.
+     */
+    function ownerOnlySettingsUnchanged(after, before) {
+      let a = after.get('settings', {});
+      let b = before.get('settings', {});
+      return a.get('driveFolderId', null) == b.get('driveFolderId', null)
+        && a.get('driveFolderPath', null) == b.get('driveFolderPath', null)
+        && a.get('uploadRetentionDays', null) == b.get('uploadRetentionDays', null)
+        && a.get('autoFilePath', null) == b.get('autoFilePath', null)
+        && a.get('whisperModelSize', null) == b.get('whisperModelSize', null)
+        && a.get('whisperMaxMinutes', null) == b.get('whisperMaxMinutes', null)
+        && a.get('whisperConcurrency', null) == b.get('whisperConcurrency', null)
+        && a.get('reportLanguage', null) == b.get('reportLanguage', null)
+        && a.get('monthlySpendCapUsd', null) == b.get('monthlySpendCapUsd', null);
+    }
+
+    /**
+     * Connections (docs/MULTI-USER.md §3.1) live on the user document, at
+     * `users/{uid}.connections`, and that field is server-written: the update rule above
+     * lets a client change `settings`, `displayName` and `lastSeenAt` and nothing else, so no
+     * client can connect, disconnect or relabel anything. What the document holds is what its
+     * owner may read — a label, a limit, an expiry, when it was connected.
+     *
+     * **The key reference is not on it.** Rules grant whole documents, not fields, so a
+     * `keyRef` there would be readable by the browser. It lives in the closed subcollection
+     * below, and a plain key is stored nowhere (the reference points at Cloud KMS).
+     */
+    match /users/{uid}/connectionKeys/{name} {
+      allow read, write: if false;
+    }
+
+    // The half-made handshake of a connection being started (a PKCE verifier, sealed, and a
+    // state). Server-only in both directions: a verifier a client could read would defeat the
+    // exchange it protects, and a state a client could write would defeat the check on it.
+    match /users/{uid}/connectionPending/{name} {
+      allow read, write: if false;
+    }
+
+    // One document per paid OpenRouter ask: what it cost, for the month's sum. A user may read
+    // their own, because it is their own spend; nothing is written from a client, since a
+    // ledger its subject could edit would not limit anything.
+    match /users/{uid}/spend/{requestId} {
+      allow get, list: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    /**
+     * API keys are server-only, in both directions.
+     *
+     * No client write, because a key that the browser could mint or edit would not be a
+     * credential — the secret has to be generated somewhere the client cannot see, shown
+     * once, and stored as a hash.
+     *
+     * And no client *read*, which is the less obvious half. Firestore rules grant whole
+     * documents, not fields, so any read that let the Settings page show a key's name and
+     * date would hand out its hash as well. The hash of a 256-bit random secret is not
+     * usable, but a credential store that the client can enumerate is a worse default than
+     * one it cannot, and `listApiKeys` returns exactly the display fields instead.
+     */
+    match /users/{uid}/apiKeys/{keyId} {
+      allow read, write: if false;
+    }
+
+    /**
+     * The list of Drive folders the Settings dropdown offers.
+     *
+     * Published by the worker, which is the only thing here holding a Google token, and read
+     * by its owner so the page can render a list rather than ask for a pasted folder id — an
+     * id nobody can produce from the Drive UI without going looking for it.
+     *
+     * Its own document rather than a field on the user, because it is a few hundred rows
+     * that would otherwise be re-read on every page load that wants `settings`.
+     */
+    match /users/{uid}/drive/{doc} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if false;
+      /**
+       * Deleting it is the owner's to do, and only theirs.
+       *
+       * This document is a copy of somebody's Drive folder structure held in a second
+       * system — "Private records", a blinded-review folder, their filing. It exists so a
+       * dropdown can be rendered, which is a job that finishes. Leaving the only way to
+       * remove it on a machine they may not be sitting at would make "forget this" a
+       * support request.
+       *
+       * Delete and not write: a client that could *author* this list could name a folder the
+       * worker then writes into, with nothing having asked Drive whether it exists.
+       */
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Everything the app displays. Read-only from the client; writes come from the server.
+    match /jobs/{jobId} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    match /videos/{videoId} {
+      allow read: if allowlisted();
+      allow write: if false;
+
+      match /runs/{runId} {
+        allow read: if allowlisted();
+        allow write: if false;
+      }
+    }
+
+    // The job monitor asks for every run belonging to one job, across all its videos, which
+    // is a collection group query. Those are matched by their own rule — the nested
+    // `videos/{videoId}/runs/{runId}` above does not cover them, so without this the monitor
+    // reads nothing and the page silently shows no runs at all.
+    match /{path=**}/runs/{runId} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    match /reports/{reportId} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    // The worker queue. The browser has no reason to see it, let alone claim from it.
+    match /tasks/{taskId} {
+      allow read, write: if false;
+    }
+
+    /**
+     * The eyes API's request documents and its spend ledger: server-only in both directions.
+     *
+     * A request carries the account's own descriptions of its videos and, for an upload, a
+     * path in the bucket; the ledger carries billed dollars. Neither has a reason to reach a
+     * browser, and a read rule added for a neighbour must not widen to them, so they are named
+     * and closed here rather than left to the catch-all alone. Written by Functions and by the
+     * worker, both with admin credentials, which bypass rules entirely.
+     */
+    match /eyesRequests/{eyesId} {
+      allow read, write: if false;
+    }
+
+    match /eyesSpend/{docId} {
+      allow read, write: if false;
+    }
+
+    match /searches/{searchId} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    // Anything not named above stays closed, including collections added later by mistake.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

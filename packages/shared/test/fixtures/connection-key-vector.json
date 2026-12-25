@@ -1,0 +1,12 @@
+{
+  "_comment": "Known-answer vector for the connection-key envelope (docs/CONNECTION-KEYS.md). The AES-GCM layer only: wrappedKey is KMS output and cannot be fixed. Decrypt ciphertext with dataKey, iv, and aad as additional authenticated data; the last 16 bytes of ciphertext are the tag.",
+  "uid": "u1",
+  "name": "openrouter",
+  "secret": "made-up test value",
+  "aad": "vid2lang/connection/u1/openrouter",
+  "aadBase64": "dmlkMmxhbmcvY29ubmVjdGlvbi91MS9vcGVucm91dGVy",
+  "dataKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "ivHex": "000102030405060708090a0b",
+  "ivBase64": "AAECAwQFBgcICQoL",
+  "ciphertext": "KmOyfuiQsjv5JOT/kZ8ZAfazbxs9xSxHLJMy2PP+S/XWwA=="
+}

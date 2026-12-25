@@ -1,0 +1,30 @@
+{
+  "$id": "https://vid2lang.local/schema/pricing.json",
+  "title": "pricing",
+  "description": "Gemini's cost model, shared by Arm A and Arm A-prime",
+  "gemini": {
+    "model": "gemini-3.8-flash",
+    "videoTokensPerSecond": 71,
+    "audioTokensPerSecond": 32,
+    "promptTokens": 130,
+    "usdPerMillionInput": 0.75,
+    "usdPerMillionOutput": 3.75,
+    "assumedOutputTokens": 4000
+  },
+  "gcs": {
+    "usdPerGigabyteEgress": 0.12
+  },
+  "eyesV1": {
+    "paidPieceSeconds": 30,
+    "fixedUsd": 0.03,
+    "usdPerSecond": 0.0108,
+    "pieceCapUsd": 0.66,
+    "fps": 10,
+    "overview": {
+      "fixedUsd": 0.03,
+      "outputUsd": 0.25,
+      "usdPerSecond": 0.0003,
+      "capFactor": 1.25
+    }
+  }
+}

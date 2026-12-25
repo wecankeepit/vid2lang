@@ -1,0 +1,16 @@
+This service performs forced alignment using third-party model weights.
+
+Apache-2.0 §4(d) requires that a NOTICE travelling with a work be reproduced in derivative works.
+The notice for whichever model is built into the image belongs here. For Meta's Omnilingual ASR
+weights (facebook/omniASR-CTC-*), which are Apache-2.0 per Meta's model card and the LICENSE file
+at facebookresearch/omnilingual-asr:
+
+    Copyright 2025 (c) Meta Platforms, Inc. and affiliates.
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+
+The default model in this image is facebook/wav2vec2-base-960h, also Apache-2.0.
+
+Explicitly NOT used, and not to be substituted without re-reading this file: the MMS forced
+aligner (MahmoudAshraf/mms-300m-1130-forced-aligner and Meta's upstream MMS checkpoints), which
+is CC-BY-NC-4.0 and therefore non-commercial.

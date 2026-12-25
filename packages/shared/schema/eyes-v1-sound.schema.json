@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the span"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "effect",
+              "instrument",
+              "voice_nonspeech",
+              "other"
+            ]
+          },
+          "words": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the sound is, in words. Never a count."
+          },
+          "time_basis": {
+            "type": "string",
+            "enum": [
+              "clock",
+              "shot_boundary",
+              "transcript_line",
+              "order_only"
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "kind",
+          "words",
+          "time_basis"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "music": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0
+          },
+          "playing": {
+            "type": "boolean"
+          },
+          "words": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Instruments and character"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "playing",
+          "words"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "events",
+    "music"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/eyes-v1-sound.schema.json",
+  "title": "eyes-v1-sound",
+  "description": "eyes.v1 sound: asked on its own, only of a route measured to hear"
+}

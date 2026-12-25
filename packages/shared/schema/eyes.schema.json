@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the video"
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Seconds from the start of the video"
+          },
+          "visible": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What is on screen: who and what, the setting, the framing, and what is changing"
+          },
+          "on_screen_text": {
+            "default": [],
+            "description": "Text legible in the frame, exactly as it appears, in its original script",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "visible",
+          "on_screen_text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "shots"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/eyes.schema.json",
+  "title": "eyes",
+  "description": "The eyes transcript: a continuous record of what the camera saw"
+}

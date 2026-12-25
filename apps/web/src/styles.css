@@ -1,0 +1,729 @@
+/* Deliberately small. Layout and legibility only; the pages have no content yet. */
+:root {
+  --bg: #fbfbf9;
+  --fg: #1a1a18;
+  --muted: #6b6b64;
+  --line: #e2e2dc;
+  --accent: #2f5d50;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a;
+    --fg: #ededea;
+    --muted: #9a9a93;
+    --line: #2c2c33;
+    --accent: #7fbfaa;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: color-mix(in srgb, var(--line) 60%, transparent);
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+}
+
+.shell { min-height: 100vh; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { font-weight: 600; letter-spacing: -0.01em; }
+.spacer { flex: 1; }
+.who { color: var(--muted); font-size: 0.85rem; }
+
+nav { display: flex; gap: 0.25rem; }
+
+nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.3rem 0.6rem;
+  border-radius: 5px;
+}
+nav a:hover { color: var(--fg); background: color-mix(in srgb, var(--line) 50%, transparent); }
+nav a.active { color: var(--fg); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+
+main { padding: 1.5rem 1.25rem; }
+
+.page, .panel { max-width: 46rem; margin: 0 auto; }
+.panel { padding: 4rem 1.25rem; }
+
+h1 { font-size: 1.35rem; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+p { margin: 0 0 0.75rem; max-width: 40rem; }
+.muted { color: var(--muted); }
+
+button {
+  font: inherit;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ---- Phase 3: new job, job list, job monitor ---- */
+
+.page.wide { max-width: 72rem; }
+
+.error { color: #b3261e; }
+.warn { color: #8a6100; }
+.small { font-size: 0.85em; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+
+@media (prefers-color-scheme: dark) {
+  .error { color: #f2b8b5; }
+  .warn { color: #e5c07b; }
+}
+
+.url-form { display: flex; gap: 0.5rem; margin: 0 0 1rem; }
+.url-form input {
+  flex: 1;
+  font: inherit;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+}
+.url-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+fieldset.engines {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.6rem 0.9rem 0.8rem;
+  margin: 0 0 1rem;
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+fieldset.engines legend { color: var(--muted); font-size: 0.8rem; padding: 0 0.35rem; }
+fieldset.engines label { display: flex; align-items: center; gap: 0.4rem; }
+
+.summary,
+.toolbar,
+.submit-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  margin: 0 0 0.9rem;
+}
+.submit-bar {
+  border-top: 1px solid var(--line);
+  padding-top: 0.9rem;
+  margin-top: 1rem;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+}
+.estimate { display: flex; gap: 0.9rem; align-items: baseline; flex-wrap: wrap; }
+.sort { display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
+.sort select {
+  font: inherit;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0.2rem 0.35rem;
+}
+
+table { border-collapse: collapse; width: 100%; margin: 0 0 1rem; }
+th, td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+th { font-weight: 600; font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+td.numeric, th.numeric { text-align: right; font-variant-numeric: tabular-nums; }
+tr.unavailable { opacity: 0.55; }
+table a { color: inherit; text-decoration: none; }
+table a:hover { text-decoration: underline; }
+
+ul.warnings { margin: 0.25rem 0 0; padding-left: 1rem; color: var(--muted); font-size: 0.85em; }
+
+.pill {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pill.done, .pill.ready { border-color: var(--accent); color: var(--accent); }
+.pill.failed { border-color: #b3261e; color: #b3261e; }
+.pill.running, .pill.analyzing, .pill.downloading, .pill.transcribing { border-color: #8a6100; color: #8a6100; }
+
+.progress { display: inline-flex; align-items: center; gap: 0.5rem; }
+.progress .bar {
+  display: inline-flex;
+  width: 7rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+.progress .done { background: var(--accent); }
+.progress .running { background: #c99a2e; }
+/* Held work, in the same darker amber `.pill.paused` already uses for it, so the bar and the
+   status say the same thing in the same colour. Not grey: grey reads as "not started yet",
+   and the whole point is that held work will not start on its own. Deliberately adjacent to
+   `.running` rather than identical — they are both amber because both are unfinished, and
+   they differ because only one of them is going anywhere. */
+.progress .paused { background: #8a6100; }
+.progress .failed { background: #b3261e; }
+
+.run { display: flex; flex-direction: column; gap: 0.2rem; align-items: flex-start; }
+
+/* ---- Phase 2: caption search ---- */
+
+.channel-input {
+  font: inherit;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  min-width: 14rem;
+}
+
+button.link {
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+ul.channel-options {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+ul.channel-options li { padding: 0.15rem 0; }
+
+fieldset.engines.inline {
+  border: none;
+  padding: 0;
+  margin: 0;
+  gap: 0.75rem;
+  font-size: 0.9rem;
+}
+
+/* ---- Phase 6: report viewer and compare ---- */
+
+.front-matter { margin: 0 0 1.25rem; }
+.front-matter summary { cursor: pointer; color: var(--muted); }
+.front-matter dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 1rem; margin: 0.5rem 0 0; }
+.front-matter dl > div { display: contents; }
+.front-matter dt { color: var(--muted); font-size: 0.85rem; }
+.front-matter dd { margin: 0; }
+
+article.report { max-width: 46rem; }
+article.report h2 {
+  font-size: 1.05rem;
+  margin: 1.75rem 0 0.5rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+article.report h1 { display: none; } /* the page heading already says it */
+article.report details { margin: 0.5rem 0; }
+article.report summary { cursor: pointer; color: var(--muted); }
+article.report table { margin: 0.5rem 0; }
+article.report a { color: var(--accent); }
+
+.compare { display: block; margin: 1rem 0 2rem; }
+.compare-head,
+.compare-row {
+  display: grid;
+  grid-template-columns: 11rem 1fr 1fr;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+  align-items: start;
+}
+.compare-head { border-top: none; color: var(--muted); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.04em; }
+.compare-label { display: flex; flex-direction: column; gap: 0.3rem; align-items: flex-start; }
+.compare-cell p { margin: 0 0 0.4rem; }
+
+/* A left edge that carries the verdict, so scanning the column finds the disagreements. */
+.compare-row.divergent { border-left: 3px solid #b3261e; padding-left: 0.6rem; }
+.compare-row.partial { border-left: 3px solid #c99a2e; padding-left: 0.6rem; }
+.compare-row.close { border-left: 3px solid var(--accent); padding-left: 0.6rem; }
+.compare-row.empty { opacity: 0.55; border-left: 3px solid var(--line); padding-left: 0.6rem; }
+
+.pill.agreement.close { border-color: var(--accent); color: var(--accent); }
+.pill.agreement.partial { border-color: #8a6100; color: #8a6100; }
+.pill.agreement.divergent { border-color: #b3261e; color: #b3261e; }
+
+.term {
+  display: inline-block;
+  margin: 0 0.3rem 0.25rem 0;
+  padding: 0.02rem 0.35rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, #b3261e 14%, transparent);
+  font-size: 0.85rem;
+}
+ul.terms { list-style: none; margin: 0; padding: 0; }
+ul.terms li { padding: 0.05rem 0; }
+ul.terms li.only-item::after { content: ' · only here'; color: var(--muted); font-size: 0.8em; }
+
+.compare-chapters { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 0.3rem; }
+.compare-chapters > div {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr 5.5rem 1fr 6rem;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.2rem 0;
+}
+.compare-chapters > div.unpaired { background: color-mix(in srgb, #b3261e 8%, transparent); }
+
+.transcripts { margin: 2rem 0; }
+.transcripts h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+
+@media (max-width: 60rem) {
+  .compare-head, .compare-row { grid-template-columns: 1fr; }
+  .compare-chapters { grid-column: 1; }
+}
+
+.run-actions { display: flex; gap: 0.6rem; align-items: baseline; }
+/* Stacked rather than inline: each offer carries a price and a caveat, and a row of
+   buttons with money in them should not be something you click past by accident. */
+.block-actions { display: flex; flex-direction: column; gap: 0.25rem; align-items: flex-start; }
+
+/* Paused is not failure: it cost nothing and it resumes on its own. */
+.pill.paused, .pill.deferred { border-color: #8a6100; color: #8a6100; }
+
+
+/* Thumbnails.
+   The box is 16:9 and the image is contained rather than covering it: a Facebook reel is
+   1080x1920, and cropping every vertical video to a landscape box removes the middle of the
+   only frame the reader gets. Letterboxing keeps the list's left edge straight without
+   lying about the shape of the video. */
+.thumb {
+  display: block;
+  object-fit: contain;
+  background: #0d0d0f;
+  border-radius: 4px;
+}
+
+.thumb-empty {
+  display: grid;
+  place-items: center;
+  color: #4a4a52;
+  font-size: 1.1rem;
+}
+
+.thumb-col {
+  /* 240x135, matching YouTube's playlist rows. Smaller than this and a talk's slide is a
+     grey rectangle, which is most of what this archive holds. */
+  width: 240px;
+  padding-right: 1rem;
+  vertical-align: top;
+}
+
+/* The row's text column earns its keep against a taller thumbnail: a title that may run to
+   two lines, the channel under it, and enough of the summary to tell two talks apart. */
+.report-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 600;
+}
+
+.report-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 0.25rem;
+}
+
+/* Below this the two-column row stops being a row. The thumbnail keeps its aspect but gives
+   up the fixed width rather than pushing the text into a column one word wide. */
+@media (max-width: 720px) {
+  .thumb-col {
+    width: 120px;
+    padding-right: 0.6rem;
+  }
+
+  .thumb-col .thumb {
+    width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+.report-header {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.report-header h1 {
+  margin-top: 0;
+}
+
+/* The file picker on the New job page. A dashed box because the whole thing is a drop
+   target, not just the button inside it — dragging a file at a small button is fiddly. */
+.dropzone {
+  border: 1px dashed #3a3a42;
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.dropzone.dragging {
+  border-color: #6a9;
+  background: #14181a;
+}
+
+.dropzone label {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.dropzone p {
+  margin: 0.5rem 0 0;
+}
+
+.uploads {
+  margin-bottom: 1rem;
+}
+
+.upload-status {
+  width: 40%;
+  vertical-align: middle;
+}
+
+.upload-status progress {
+  width: 100%;
+}
+
+/* API keys. The minted key is deliberately loud: it is shown once, and a reader who scrolls
+   past it has lost it. */
+.key-create {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.key-create input {
+  flex: 1;
+}
+
+.minted-key {
+  border: 1px solid #6a9;
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.minted-key code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 0.5rem 0;
+}
+
+.minted-key div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* A ticked row, marked on the row rather than only in its checkbox: with grouping, a
+   video's two reports sit adjacent and it has to be obvious which of them is selected. */
+table.videos tr.picked > td {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+
+/* ---- Deleting reports ----
+   A destructive button has to look different from the one beside it, and the confirmation
+   has to have room for three sentences about what survives. A `window.confirm` would have
+   fit one of them. */
+
+button.danger { border-color: #b3261e; color: #b3261e; }
+button.danger:hover { border-color: #8c1d17; color: #8c1d17; }
+button.danger:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
+button:disabled { color: var(--muted); cursor: default; }
+
+.confirm {
+  border: 1px solid #b3261e;
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  margin: 0 0 1rem;
+  max-width: 44rem;
+  background: var(--bg);
+}
+.confirm h2 { font-size: 1.05rem; margin: 0 0 0.6rem; }
+.confirm-detail { margin: 0 0 0.85rem; padding-left: 1.1rem; }
+.confirm-detail li { margin-bottom: 0.3rem; }
+/* Bounded and scrollable: eight rows then a count. A confirmation that grows to forty rows
+   pushes its own buttons off the screen, and the thing being confirmed with them. */
+.confirm-list {
+  margin: 0 0 0.9rem;
+  padding-left: 1.1rem;
+  max-height: 11rem;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.confirm-actions { display: flex; gap: 0.5rem; }
+
+@media (prefers-color-scheme: dark) {
+  button.danger { border-color: #f2887f; color: #f2887f; }
+  button.danger:hover { border-color: #ffa89f; color: #ffa89f; }
+  .confirm { border-color: #f2887f; }
+}
+
+
+/* ---- What is sent to a model ----
+   Centred and narrow: this is reading matter, not a control, and prompt text set across a
+   72rem page is unreadable in a way that defeats the point of showing it. */
+
+.prompts {
+  max-width: 48rem;
+  margin: 1.5rem auto 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+.prompts h2 { font-size: 1.05rem; margin: 0 0 0.25rem; }
+.prompts > p { max-width: none; }
+
+.prompt { margin: 1.1rem 0; }
+.prompt h3 { font-size: 0.9rem; margin: 0 0 0.2rem; letter-spacing: 0.01em; }
+.prompt p { margin: 0 0 0.4rem; max-width: none; }
+
+/* The prompts carry their own line breaks; reflowing them would be showing a different
+   string from the one that is sent. `pre-wrap` keeps them and still wraps an overlong line
+   rather than pushing the page sideways. */
+.prompts pre {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.prompt-schema { margin-top: 1.25rem; }
+.prompt-schema summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
+.prompt-schema summary:hover { color: var(--accent); }
+/* Bounded, because the schema is three hundred lines and an open <details> should not make
+   the page scroll for a minute. */
+.prompt-schema pre { margin-top: 0.6rem; max-height: 22rem; overflow: auto; }
+
+.share-dialog { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 24px; width: min(520px, calc(100vw - 48px)); }
+.share-dialog::backdrop { background: #0009; }
+.share-dialog input { width: 100%; box-sizing: border-box; margin: 8px 0 16px; }
+
+.summary button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+
+/* ---- Watch with subtitles ----------------------------------------------------------------
+   The band sits below the picture and never over it: YouTube's API terms forbid obscuring
+   the player, and on a tablet a band under the video reads better than text burned on top.
+   That is also why the player's own fullscreen button is off — it would take the picture
+   fullscreen and leave the band behind. */
+.watch { display: flex; flex-direction: column; gap: 0.75rem; }
+.watch-head h1 { margin: 0.25rem 0 0; font-size: 1.15rem; }
+.watch-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1rem; }
+/* One column below a tablet's landscape width, transcript under the player. */
+@media (max-width: 900px) { .watch-layout { grid-template-columns: 1fr; } }
+
+/* A phone has the least room and the most chrome: at 375x812 the band starts 394px down —
+   shell nav, the head, then a 188px picture — leaving 410px, about 50vh. Measured, not
+   guessed. Without a cap, four of the eighteen size/mode combinations put part of the band
+   below the fold on the longest line — worst case the `Both` pair at the largest text, which
+   ran 651px and pushed 233px of itself off-screen. `min-height: 0` is what lets the cap
+   become a scroll instead, since a flex item will not otherwise shrink below its content.
+
+   The budget deliberately does NOT reserve the 86px of wrapped controls beneath the band.
+   Reserving it (40vh) made the longest pair at small text scroll when it would otherwise
+   have fit whole, and a band that scrolls under live playback is worse than a mode switcher
+   you scroll the page to reach. Picture and band come first; the controls may fall below the
+   fold at the longest lines. The median line is 103 characters and never reaches this cap. */
+@media (max-width: 900px) {
+  .watch-band { min-height: 0; max-height: 50vh; overflow-y: auto; }
+}
+
+.watch-stage { display: flex; flex-direction: column; gap: 0.5rem; background: var(--bg); }
+.watch-player { position: relative; aspect-ratio: 16 / 9; width: 100%; background: #000; }
+.watch-player > div, .watch-player iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+.watch-band {
+  min-height: 4.5rem; padding: 0.6rem 0.8rem; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); display: flex; flex-direction: column;
+  /* `safe` is the whole point. Centring a short cue vertically is what makes the band read
+     like a subtitle, but once the text is taller than the box, plain `center` pushes the
+     start of the cue above the scroll origin where nothing can reach it — measured at 113px
+     of the first sentence simply gone, with `scrollTop` still reporting 0. `safe center`
+     falls back to `start` exactly when the content overflows, so a capped band always begins
+     at the beginning. */
+  gap: 0.25rem; justify-content: safe center;
+}
+.watch-band .band-primary { margin: 0; line-height: 1.35; }
+.watch-band.size-small .band-primary { font-size: 1rem; }
+.watch-band.size-medium .band-primary { font-size: 1.25rem; }
+.watch-band.size-large .band-primary { font-size: 1.6rem; }
+.watch-band .band-secondary { margin: 0; opacity: 0.72; font-size: 0.95em; }
+.watch-band .band-note { margin: 0; font-size: 0.8rem; opacity: 0.7; }
+/* An untranslated line is marked, because a reader who cannot tell a translated line from an
+   untranslated one has been told something false about what they are reading. */
+.watch-band .untranslated, .watch-transcript .untranslated { font-style: italic; opacity: 0.85; }
+.watch-band .band-idle { opacity: 0.25; }
+
+/* Tap targets sized for a thumb, not a mouse. */
+.watch-controls { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.watch-controls .chip {
+  min-height: 2.5rem; padding: 0.35rem 0.8rem; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--panel); color: inherit; font: inherit; cursor: pointer;
+}
+.watch-controls .chip.on { border-color: var(--accent); color: var(--accent); }
+.watch-controls .spacer { flex: 1; }
+
+.watch-transcript { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow-y: auto; }
+.watch-transcript li { margin: 0; }
+.watch-transcript .cue {
+  display: grid; grid-template-columns: 3.5rem 1fr; gap: 0.5rem; width: 100%;
+  min-height: 2.75rem; padding: 0.5rem; border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.watch-transcript .cue.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.watch-transcript .cue-time { opacity: 0.6; font-variant-numeric: tabular-nums; }
+.watch-transcript .cue-text.secondary { grid-column: 2; opacity: 0.7; font-size: 0.95em; }
+
+/* Short viewports: the player gives up height so the band stays on screen. Measured against
+   the real KKE transcript (60 segments: shortest line 16 characters, median 103, longest 306,
+   and 620 for the longest English/Greek pair in `Both` mode) at 1024x768, which is how a
+   tablet is actually held to watch something.
+
+   The band never clipped its own text — it grew to hold whatever it was given and pushed the
+   surplus below the fold instead, so the reader would have had to scroll to read a subtitle
+   while the video played. The band was never the problem; the player's fixed 16:9 height was
+   taking room the band then needed. Driven from height rather than width so the picture
+   shrinks and keeps its shape. */
+@media (max-height: 820px) and (min-width: 900px) {
+  /* The stage is capped to the viewport and the picture takes what is left after the band,
+     not the other way round: the band is the thing that has to be readable, so it gets its
+     height first. */
+  .watch-stage { max-height: calc(100vh - 1rem); }
+  /* `min-height` is the balance, and both directions of getting it wrong show up in the
+     numbers. Pin the player and the band goes off the fold; let the player shrink freely and
+     the band takes everything, leaving a picture too small to watch. The median line here is
+     103 characters, so sizing the layout for the 620-character outlier would make every
+     ordinary line's picture tiny for the sake of a line that appears once. The picture keeps
+     a third of the viewport and the band scrolls on the rare pair that will not fit: at the
+     longest line the picture settles at 451x253, and at the median it is 596x340. */
+  .watch-player {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 33vh;
+    width: auto;
+    max-width: 100%;
+    margin: 0 auto;
+  }
+  /* `min-height: 0` is load-bearing, not tidying: a flex item will not shrink below its own
+     min-content height, so without it the band kept its full text height, `overflow-y` never
+     engaged, and the surplus went off the bottom of the viewport instead of into a scroll.
+     The scroll is a last resort rather than a design — across every size and mode at this
+     viewport only the longest pair at the largest text reaches it, and no median line does. */
+  .watch-band { flex: 0 1 auto; min-height: 0; max-height: 42vh; overflow-y: auto; }
+  .watch-transcript { max-height: 60vh; }
+}
+
+/* Fullscreen: the player gives up height so the band keeps its own. Captions are never on
+   top of the picture, in or out of fullscreen. */
+.watch-stage:fullscreen { background: #000; justify-content: center; padding: 0.5rem; }
+/* The picture needs a height it can be *told*, not one it has to work out from its contents.
+   Everything inside `.watch-player` is `position: absolute`, so it contributes nothing to a
+   shrink-to-fit measurement: given `width: auto` and no height, the box measured its absent
+   content, resolved to 0, and `aspect-ratio` turned that into 0x0. Fullscreen then centred
+   the band and the controls in an otherwise black screen with no picture at all — reported
+   from a Samsung tablet, reproduced in Chromium at every width tried, and present from the
+   day this page shipped. `flex: 1 1 auto` with `min-height: 0` is what gives the height a
+   source: the player takes the room the band and controls leave, and the width follows from
+   the ratio. Verified by measuring the box in real fullscreen, not by looking at it. */
+.watch-stage:fullscreen .watch-player {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  width: auto;
+  max-width: 100%;
+  max-height: 78vh;
+  aspect-ratio: 16 / 9;
+  margin: 0 auto;
+}
+/* Both must yield to the picture, and `min-height: 0` is again what lets them: without it a
+   flex item will not shrink below its content, so a long cue would reclaim the height the
+   player just gained and put the bug back at a different viewport. */
+.watch-stage:fullscreen .watch-band { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.watch-stage:fullscreen .watch-controls { flex: 0 0 auto; }
+.watch-stage:fullscreen .watch-player > div, .watch-stage:fullscreen .watch-player iframe { position: absolute; }
+.watch-stage:fullscreen .watch-band { background: #111; border-color: #333; color: #fff; }
+.watch-stage:fullscreen .watch-controls .chip { background: #111; border-color: #333; color: #fff; }
+
+/* --- Agentic transcript view ------------------------------------------------------------ */
+.transcript-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 30px 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border, #333);
+}
+.transcript-controls h2 { margin: 0; font-size: 1.15rem; }
+.transcript-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted, #999);
+}
+.transcript-entries { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
+.transcript-entries li { line-height: 1.55; }
+.agentic-transcript p { line-height: 1.68; margin: 0.7em 0; }
+.agentic-transcript h3 { margin-top: 1.6em; }
+
+/* What is printed is what the reader chose: the record's chrome is not part of it. */
+@media print {
+  header, nav, .summary, .front-matter, .transcript-controls,
+  .notice, .error { display: none !important; }
+  .page { max-width: none; padding: 0; }
+  .report, .agentic-transcript p { break-inside: avoid; }
+}

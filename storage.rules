@@ -1,0 +1,94 @@
+rules_version = '2';
+
+// Reports and thumbnails are written by Cloud Functions and the local worker under admin
+// credentials, which bypass these rules. Clients only ever read, and only if the same
+// allowlist flag that gates Firestore is set on their user document.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function allowlisted() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
+             .data.allowlisted == true;
+    }
+
+    match /reports/{videoId}/{engine}/{file} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    match /thumbnails/{file} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    // The compare view reads each engine's raw analysis rather than its rendered Markdown:
+    // comparing sections needs structure, and re-parsing prose back out of a document we
+    // just generated would be a worse way to get it.
+    match /analyses/{videoId}/{engine}/{file} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    // The primary transcript, which the compare view diffs each engine's own against.
+    match /transcripts/{file} {
+      allow read: if allowlisted();
+      allow write: if false;
+    }
+
+    /**
+     * Media someone uploaded from their own disk.
+     *
+     * The only client-writable prefix in the bucket, and the rule is narrow in every
+     * direction that matters:
+     *
+     * - `create` only. Once a file exists the worker is about to read it, and letting a
+     *   client overwrite it mid-analysis would mean the report describes bytes that are no
+     *   longer there. `update` and `delete` are both refused — retention is the scheduled
+     *   function's job, under admin credentials.
+     * - Your own uid only, so one allowlisted user cannot write into another's prefix.
+     * - No read. The uploader does not need to read it back and nobody else should; the
+     *   report is what gets shared. The worker reads with admin credentials.
+     * - A size limit in the rule itself. A client-side check is a courtesy; this is the
+     *   part that actually stops a 40 GB object appearing in the bucket.
+     */
+    match /uploads/{uid}/{videoId}/{file} {
+      allow read: if false;
+      allow create: if allowlisted()
+        // `create` alone does not mean "does not exist yet" here — an overwrite of an
+        // existing object still evaluates as a create, and a test that assumed otherwise
+        // caught this. `resource == null` is the part that actually makes it write-once.
+        && resource == null
+        && request.auth.uid == uid
+        && request.resource.size > 0
+        && request.resource.size <= 2 * 1024 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+
+    /**
+     * Closed to every client, in both directions. Be honest about what this block adds:
+     * **nothing, in enforcement terms.** Storage rules grant on any matching `allow`, so a
+     * second `if false` cannot deny harder than the catch-all already does, and it would not
+     * stop a broad `allow` added above it either. It is here as a **signpost** — the one
+     * prefix in the bucket whose URL is a bearer token, named where someone editing this
+     * file will see it. The regression is caught by the rules test that reads this text,
+     * not by the rule.
+     *
+     * Be clear about what this does and does not protect. A signed URL authenticates as the
+     * service account that signed it and **bypasses these rules entirely**: nothing here
+     * shortens a signature or stops whoever holds one. What guards the object is that the
+     * URL is never logged (only its host), that the run deletes the object as soon as the
+     * answer is read, and the lifecycle rule in `storage.lifecycle.json` for the case where
+     * the process died before it could. This rule guards a different attacker: a signed-in
+     * client poking at the bucket.
+     */
+    match /gateway-media/{videoId}/{file} {
+      allow read, write: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

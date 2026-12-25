@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template. scripts/install-agent.sh renders the {{...}} values and writes the
+  result to ~/Library/LaunchAgents; this file is never loaded as it stands.
+  It is a LaunchAgent rather than a LaunchDaemon, and the reason is the keychain
+  rather than a GUI. Nothing here draws a window. But Drive sync reads the gog
+  refresh token out of the macOS keychain, and a LaunchDaemon runs outside any
+  login session, where that keychain is locked — the worker would come up,
+  claim tasks, render reports, and park every Drive copy with an
+  authentication error it could never resolve. An Agent runs in the login
+  session, where the keychain is unlocked.
+-->
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>{{LABEL}}</string>
+
+    <!--
+      The venv's own interpreter, absolute, resolved at install time: launchd
+      starts with a minimal PATH, so `python3` here would find the system
+      Python without any of this project's dependencies, and `uv run` would
+      need Homebrew on a PATH launchd does not have.
+
+      `run` with no flags, and that is load-bearing. `--drain` exists to claim
+      work the worker deliberately holds back — anything queued over six hours
+      ago, and `twelvelabs_analyze` — and both are held back BECAUSE THEY COST
+      MONEY. A supervised daemon that drained on every restart would bill for
+      work nobody asked for, on a schedule nobody watches.
+    -->
+    <key>ProgramArguments</key>
+    <array>
+      <string>{{PYTHON}}</string>
+      <string>-m</string>
+      <string>vid2lang_worker.cli</string>
+      <string>run</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>{{REPO}}/worker</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Thirty seconds between restarts. Long, because
+         a worker that cannot start is usually waiting on something that will
+         not fix itself in a second — an expired token, a missing secrets file
+         — and spinning on it fills the log faster than it helps. -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <!--
+      Both streams to one file, on purpose.
+
+      The worker logs diagnostics to stderr, which is right for a command-line
+      tool and is not going to change — stdout belongs to `vid2lang api`, which
+      prints results somebody may pipe. Split across two files that leaves
+      worker.log permanently empty beside a worker.err.log containing every
+      ordinary INFO line, so the file named like the log reads as "nothing is
+      happening" and the one named like the errors is the log. One file, named
+      for what it is.
+    -->
+    <key>StandardOutPath</key>
+    <string>{{LOG_DIR}}/worker.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{LOG_DIR}}/worker.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+      <!-- ffmpeg and ffprobe are Homebrew binaries and the worker shells out
+           to them for motion classification and audio extraction. Without this
+           PATH they are simply absent and every such task fails at run time
+           rather than at install time. -->
+      <key>PATH</key>
+      <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+      <key>HOME</key>
+      <string>{{HOME}}</string>
+      <!-- Where the venv's packages live, since we invoke the interpreter
+           directly rather than through an activated environment. -->
+      <key>PYTHONPATH</key>
+      <string>{{REPO}}/worker/src</string>
+      <!-- Unbuffered, or a crash loses the lines that would say why. -->
+      <key>PYTHONUNBUFFERED</key>
+      <string>1</string>
+    </dict>
+
+    <!-- Aqua for the same reason it is an Agent: the keychain the Drive token
+         lives in is unlocked by the login session, not by the machine booting. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+  </dict>
+</plist>

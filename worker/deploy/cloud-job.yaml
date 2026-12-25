@@ -1,0 +1,74 @@
+# Cloud Run job for the cloud runner (multi-user stage 4). The manager applies this; I do not
+# deploy, and nothing here has been applied. See docs/MULTI-USER.md §3.4.
+#
+# A JOB, not a service: no HTTP surface, so nothing for an anonymous caller to reach, and it costs
+# nothing while idle. One execution claims the tasks aimed at `cloud` and exits when none are
+# left (`run --once`). Something has to START an execution when a cloud task is written:
+# Functions (stage 5) calling `run.jobs.run` is the shape, and that is not built.
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: vid2lang-worker-cloud
+  namespace: vid2lang
+  labels:
+    cloud.googleapis.com/location: us-central1
+spec:
+  template:
+    spec:
+      parallelism: 1
+      taskCount: 1
+      template:
+        spec:
+          # One execution may transcribe a long video: audio goes in 14-minute parts, each asked
+          # of OpenRouter in turn, and a part may poll for up to 50 minutes in the worst case. An
+          # hour covers a normal one; a three-hour lecture on a slow model is the case that would
+          # not fit, and then the task is left `claimed` and returned to pending by the next
+          # execution's stale release, which is a retry and not a loss.
+          timeoutSeconds: 3600
+          # The queue is the retry mechanism (stale release), and a Cloud Run retry would run the
+          # same claim logic a second time beside it.
+          maxRetries: 0
+          serviceAccountName: vid2lang-worker-cloud@your-project-id.iam.gserviceaccount.com
+          containers:
+            - image: us-central1-docker.pkg.dev/vid2lang/worker/worker-cloud:latest
+              resources:
+                limits:
+                  cpu: "1"
+                  # 2Gi, because /tmp on Cloud Run IS memory: the downloaded audio, its 14-minute
+                  # parts and ffmpeg's working set all count. An hour of speech is about
+                  # 60 MB of m4a; a three-hour file about 180 MB plus parts. That is an estimate
+                  # from the formats yt-dlp picks, not a measured peak: measure on the first run
+                  # and move this number.
+                  memory: 2Gi
+              env:
+                # The image sets these; they are repeated so the deployed job says what it is.
+                - name: VID2LANG_RUNNER
+                  value: cloud
+                - name: VID2LANG_CONCURRENCY
+                  value: "1"
+                # NOT here, on purpose, and asserted by tests/test_cloud_worker.py: any AI key
+                # (GEMINI_API_KEY, TWELVELABS_API_KEY), any service-account key
+                # file, VID2LANG_MACHINE_ID.
+
+# --- bindings to create, applied separately --------------------------------------------------
+# Documentation of what the service account `vid2lang-worker-cloud` needs, and no more. Not
+# applied by `gcloud run jobs replace`.
+iam:
+  # The queue, the user's key envelope, the spend ledger, the video and transcript documents.
+  datastore.user:
+    - serviceAccount:vid2lang-worker-cloud@your-project-id.iam.gserviceaccount.com
+  # Uploads the audio parts the model is shown by link, the transcript, and deletes the parts.
+  # Scope to the bucket, not the project.
+  storage.objectAdmin:
+    - serviceAccount:vid2lang-worker-cloud@your-project-id.iam.gserviceaccount.com
+  # Opens the user's stored OpenRouter key: decrypt only, on the one key
+  # projects/vid2lang/locations/us-central1/keyRings/vid2lang-connections/cryptoKeys/openrouter-keys
+  cloudkms.cryptoKeyDecrypter:
+    - serviceAccount:vid2lang-worker-cloud@your-project-id.iam.gserviceaccount.com
+  # To sign a V4 link for an uploaded part there is no private key on Cloud Run, so the worker
+  # asks IAM to sign as itself (storage.py, CloudStorage.signed_url). Granted on the service
+  # account TO the service account, never project-wide.
+  iam.serviceAccountTokenCreator:
+    - serviceAccount:vid2lang-worker-cloud@your-project-id.iam.gserviceaccount.com
+  # Whoever starts an execution (Functions, stage 5) needs run.jobsExecutorWithOverrides or
+  # run.invoker on THIS job, and nothing is public.

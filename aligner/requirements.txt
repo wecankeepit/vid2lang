@@ -1,0 +1,7 @@
+# Pinned loosely on purpose: this is a leaf service with no library consumers, and a lockfile
+# here would need its own upkeep for no benefit. The CPU torch wheel comes from the index URL in
+# the Dockerfile, not from a marker here.
+torch>=2.4,<3
+transformers>=4.44,<5
+numpy>=1.26,<3
+google-cloud-storage>=2.18,<4

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "video_id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "title_translated": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "report_language": {
+      "default": "en",
+      "type": "string"
+    },
+    "channel": {
+      "type": "string"
+    },
+    "channel_id": {
+      "type": "string"
+    },
+    "published_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "url": {
+      "type": "string"
+    },
+    "language_spoken": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "engine": {
+      "type": "string",
+      "enum": [
+        "gemini",
+        "agentic",
+        "twelvelabs",
+        "free"
+      ]
+    },
+    "model": {
+      "type": "string"
+    },
+    "arm_variant": {
+      "type": "string",
+      "enum": [
+        "url",
+        "file"
+      ]
+    },
+    "transcript_source": {
+      "type": "string",
+      "enum": [
+        "youtube_manual",
+        "youtube_auto",
+        "whisper_large_v3",
+        "whisper_medium",
+        "whisper_small",
+        "whisper_base",
+        "whisper_tiny",
+        "gemini_nonverbatim",
+        "none_no_speech",
+        "audio_transcript"
+      ]
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "vid2lang_version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "video_id",
+    "title",
+    "report_language",
+    "channel",
+    "channel_id",
+    "duration_seconds",
+    "url",
+    "engine",
+    "model",
+    "arm_variant",
+    "transcript_source",
+    "generated_at",
+    "run_id",
+    "vid2lang_version"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/report-front-matter.schema.json",
+  "title": "report-front-matter",
+  "description": "YAML front matter of a rendered report"
+}

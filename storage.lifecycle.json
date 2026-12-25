@@ -1,0 +1,34 @@
+{
+  "_comment": [
+    "Bucket lifecycle for your-project-id.firebasestorage.app. Applied by the manager, not by a",
+    "deploy: `gsutil lifecycle set storage.lifecycle.json gs://your-project-id.firebasestorage.app`",
+    "(check the current one first with `gsutil lifecycle get`, because this file REPLACES the",
+    "whole configuration rather than adding to it).",
+    "",
+    "This is a backstop, not the mechanism. Arm A-prime deletes its handoff object in a",
+    "`finally`, as soon as the answer is read, success or failure alike. The case this",
+    "covers is the one that `finally` cannot: the daemon killed, the machine rebooted, the",
+    "process gone between the upload and the delete. Without it such an object would sit in",
+    "the bucket indefinitely, holding a private video's bytes.",
+    "",
+    "One day rather than one hour because age is measured in whole days and an hour is not",
+    "expressible; and because the signed URL lasts six, so a rule that deleted the object",
+    "while a legitimate job still held a live link would turn a working run into a",
+    "`bad_file` refusal, which falls over to the PAID channel. The backstop must not be",
+    "able to cause the spend it exists to avoid.",
+    "",
+    "The prefix is matched, so nothing else in the bucket is touched: reports, thumbnails,",
+    "analyses, transcripts and uploads all have their own retention and are not age-capped."
+  ],
+  "lifecycle": {
+    "rule": [
+      {
+        "action": { "type": "Delete" },
+        "condition": {
+          "age": 1,
+          "matchesPrefix": ["gateway-media/"]
+        }
+      }
+    ]
+  }
+}

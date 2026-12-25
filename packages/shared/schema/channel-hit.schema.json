@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "channelId": {
+      "type": "string"
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "subscriberCount": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "videoCount": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "thumbnailUrl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "channelId"
+  ],
+  "additionalProperties": false,
+  "$id": "https://vid2lang.local/schema/channel-hit.schema.json",
+  "title": "channel-hit",
+  "description": "One normalized channel search result"
+}

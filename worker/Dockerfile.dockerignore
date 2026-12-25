@@ -1,0 +1,10 @@
+# Build context is the repository root; send only what the image copies.
+*
+!worker/pyproject.toml
+!worker/requirements-cloud.txt
+!worker/requirements-build.txt
+!worker/README.md
+!worker/src
+!packages/shared/schema
+**/__pycache__
+**/*.pyc
