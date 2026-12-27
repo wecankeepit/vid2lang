@@ -37,11 +37,25 @@ log = get("daemon")
 SUPPORTED_TASK_TYPES = tuple(HANDLERS)
 
 #: What the cloud worker may take: what is deterministic here and asks its model only through
-#: the user's own OpenRouter connection.
+#: the user's own OpenRouter connection. The transcript (whisper-1 for the words, the
+#: translation after it); and the two eyes types, which cut the file here and ask for it as a
+#: paid-only ask (no seats are built in cloud, so `seats_enabled` is False and the channel is
+#: `["api"]`). The other types need the owner's Gemini key (`gemini_file_analyze`,
+#: `gemini_web_reask`, `agentic_eyes`), a seat, or the owner's machine (`classify_motion`,
+#: `render_pdf`, `align_captions`), so a task of those types aimed at `cloud` would be claimed
+#: only to fail; leaving it pending is honest.
 CLOUD_TASK_TYPES = ("transcript", "eyes_range", "eyes_overview")
 
 #: Task types that move a run document's `stage`, and so must leave it `failed` rather than
 #: mid-flight when the handler raises something it did not expect.
+#:
+#: `agentic_eyes` was missing, and the consequence was not a worse error message: the handler
+#: sets `stage: "analyzing"` before it starts, nothing here wrote a failure, and nothing sweeps
+#: `analyzing` — `retryDeferredRuns` takes `deferred` and `paused`, and `release_stale` only
+#: returns *tasks* that stopped heartbeating. So the run sat in `analyzing` for good while the
+#: task showed failed. Found when checking how the bloomwinnow video client classifies a
+#: refusal: `BloomwinnowVideoError` is neither `EyesHeld` nor `EyesError`, so it re-raises
+#: straight through `run_agentic_eyes_task`.
 #:
 #: `classify_motion` and `render_pdf` are absent deliberately. Neither owns a run stage, and
 #: `render_pdf` documents why it must not touch the report when it fails.
@@ -317,10 +331,6 @@ class Daemon:
         # liveness document (it would make the machine look online to the planner), and it
         # does not release other workers' stale tasks.
         if self.config.cloud:
-            # The one chore it does keep: an instance that died mid-task leaves that task
-            # `claimed` with a stale heartbeat, and the mini (the only other thing that
-            # releases them) may be off. Releasing only returns a task to `pending` with its
-            # `runner` and `uid` as they were, so a cloud task comes back to the cloud.
             try:
                 self.queue.release_stale()
             except Exception:  # noqa: BLE001 - a housekeeping failure must not stop the work
@@ -508,17 +518,11 @@ class Daemon:
         if self.queue is None:
             return
         try:
-            # Keyed on the host, not on `worker_id`, which carries the pid: a restart would
-            # otherwise leave a document behind that is permanently stale and a new one
-            # beside it, and "is the mini up" would have to guess which to read.
             self.queue.db.collection("workers").document(platform.node()).set(
                 {
                     "workerId": self.config.worker_id,
                     "lastSeenAt": datetime.now(UTC),
                     "startedAt": self._started_at,
-                    # Which machine this is, only when it has an id: the offline takeover
-                    # reads a document with no `machineId` as the original mini's, and one
-                    # naming an id as that machine's.
                     **({"machineId": self.config.machine_id} if self.config.machine_id else {}),
                 },
                 merge=True,

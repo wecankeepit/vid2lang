@@ -1,32 +1,13 @@
 import {
   COLLECTIONS,
-  paysForOwnAi,
+  bucketOf,
+  effectiveConnections,
+  type Bucket,
   type Connections,
   type TimeLike,
 } from '@vid2lang/shared';
 import { db } from './firebase.js';
 
-/**
- * Whose a task is and where it runs (docs/MULTI-USER.md §2, §3.4).
- *
- * Two optional fields on a task, written when Functions creates it:
- *
- *  - `uid`: the account that asked, so the worker reads *that* user's connections and keys and
- *    writes spend to *that* user's ledger. **Absent means the deployment's owner**, which is
- *    every task written before multi-user and every task the owner makes now.
- *  - `runner`: `cloud`, or `local:<machineId>`. **Absent means the original local worker**, as the
- *    daemon's `runner_may_claim` reads it.
- *
- * **The owner's tasks are written exactly as they always were**: no `uid`, no `runner`, not
- * even an `undefined` key (a Firestore write of one throws, and a spread of an empty object is
- * how none is added). That is what keeps his documents byte-identical, and it is pinned by a
- * test that compares the whole document.
- *
- * Who gets what: someone with a valid OpenRouter connection of their own gets `uid` and the
- * cloud runner. Everyone else gets nothing, because their work runs on the owner's setup.
- * Stamping such a task with a `uid` would tell the worker to look for a connection that is not
- * there and fail what works today.
- */
 
 export interface Placement {
   uid?: string;
@@ -41,7 +22,14 @@ type PlacementUser = {
 /** The pure half: a user document in, the fields to add to their tasks out. */
 export function placementOf(uid: string | null | undefined, user: PlacementUser, now: Date = new Date()): Placement {
   if (!uid || !user || user.owner === true) return {};
-  return paysForOwnAi(user, now) ? { uid, runner: 'cloud' } : {};
+  const connections = effectiveConnections(user);
+  const bucket: Bucket = bucketOf(connections, now);
+  if (bucket === 'none') return {};
+  if (bucket === 'i') return { uid, runner: 'cloud' };
+  const machineId = connections.bloomwinnow?.machineId;
+  return typeof machineId === 'string' && machineId
+    ? { uid, runner: `local:${machineId}` }
+    : { uid };
 }
 
 /** The placement for tasks made on behalf of `uid`. A user that cannot be read is the owner's. */

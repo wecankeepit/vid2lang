@@ -169,6 +169,7 @@ class TestTheAudioRunRecord:
 
     def written(self, ledgered: bool, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         from vid2lang_worker import audio_transcript as at
+        from vid2lang_worker import router_bloomwinnow
 
         docs: list[dict[str, Any]] = []
 
@@ -182,9 +183,10 @@ class TestTheAudioRunRecord:
             def set(self, data: dict[str, Any]) -> None:
                 docs.append(data)
 
+        monkeypatch.setattr(router_bloomwinnow, "audio_router", lambda *_a: None)
         deps = at.build_deps(
             SimpleNamespace(cloud=True), Node(), SimpleNamespace(), "v",
-            route=lambda: r.Router(SimpleNamespace()),  # type: ignore[arg-type]
+            route=lambda _g: r.Router({"openrouter": SimpleNamespace()}, route="openrouter"),  # type: ignore[dict-item]
         )
         if ledgered:
             deps.record_spend(0.5, "m", 0, ledgered=True)

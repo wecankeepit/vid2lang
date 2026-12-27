@@ -3,7 +3,7 @@ import { REGION } from '../lib/options.js';
 import { sweepOfflineTasks } from '../lib/offlineTakeover.js';
 
 /**
- * Every five minutes: move long-waiting tasks to the cloud when their
+ * Every five minutes: move a bucket iii user's long-waiting tasks to the cloud when their
  * machine is offline. Does nothing until `config/placement.takeoverEnabled` is true; see
  * `lib/offlineTakeover.ts`.
  */

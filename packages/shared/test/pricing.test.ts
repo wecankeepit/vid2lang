@@ -197,9 +197,9 @@ describe('which report kinds draw on which cap', () => {
 });
 
 describe('eyes.v1 range pricing', () => {
-  test('the measured busy minute is covered and the piece cap clears the measured estimate', () => {
+  test('the measured busy minute is covered and the piece cap clears bloomwinnow\'s own estimate', () => {
     // Measured 2026-12-18, wO0FTD2aBno 0-60 s, 10 fps, 32,768 allowed: billed 0.6435 (the answer
-    // used 32,343 of the allowance); the estimate was 0.6437 from 50,736 input tokens.
+    // used 32,343 of the allowance); the gateway had estimated 0.6437 from 50,736 input tokens.
     // A 60 s span is now two 30 s pieces, each paying the fixed part: 0.6435 + 0.03 of margin.
     assert.ok(estimateEyesV1Usd(60) >= 0.6435, `${estimateEyesV1Usd(60)}`);
     assert.ok(estimateEyesV1Usd(60) < 0.6435 * 1.15);

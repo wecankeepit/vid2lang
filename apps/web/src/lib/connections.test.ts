@@ -1,11 +1,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  bucketFor,
+  bucketSentence,
   parseSpendCap,
   spendLimitView,
   callbackParams,
+  currentRoute,
   openrouterCard,
-  whoPaysSentence,
+  showRouteToggle,
 } from './connections.js';
 
 const NOW = new Date('2026-12-19T12:00:00Z');
@@ -17,12 +20,56 @@ const openrouter = (extra: Record<string, unknown> = {}) => ({
   connectedAt: ts('2026-12-19T00:00:00Z'),
   ...extra,
 });
+const bloomwinnow = { endpoint: 'https://bloomwinnow.web.app/v1', machineId: 'mini', connectedAt: ts('2026-12-01T00:00:00Z') };
+
 const none = { owner: false, connections: {}, settings: {} } as never;
-const connected = { owner: false, connections: { openrouter: openrouter() }, settings: {} } as never;
+const bucketI = { owner: false, connections: { openrouter: openrouter() }, settings: {} } as never;
+const bucketII = { owner: false, connections: { bloomwinnow }, settings: {} } as never;
+const bucketIII = { owner: false, connections: { openrouter: openrouter(), bloomwinnow }, settings: {} } as never;
+const owner = { owner: true, connections: {}, settings: {} } as never;
+
+describe('which bucket the page puts someone in', () => {
+  test('from what is connected, never from a stored choice', () => {
+    assert.equal(bucketFor(none, NOW), 'none');
+    assert.equal(bucketFor(bucketI, NOW), 'i');
+    assert.equal(bucketFor(bucketII, NOW), 'ii');
+    assert.equal(bucketFor(bucketIII, NOW), 'iii');
+    assert.equal(bucketFor(null, NOW), 'none');
+    assert.equal(bucketFor(undefined, NOW), 'none');
+  });
+
+  test('the owner is in bucket ii with nothing connected, and iii once OpenRouter is', () => {
+    assert.equal(bucketFor(owner, NOW), 'ii');
+    assert.equal(bucketFor({ ...(owner as object), connections: { openrouter: openrouter() } } as never, NOW), 'iii');
+  });
+
+  test('an expired OpenRouter key puts someone back where they were', () => {
+    const expired = { owner: false, connections: { openrouter: openrouter({ expiresAt: ts('2026-12-01T00:00:00Z') }), bloomwinnow }, settings: {} } as never;
+    assert.equal(bucketFor(expired, NOW), 'ii');
+  });
+});
+
+describe('the route toggle shows in bucket iii only', () => {
+  test('and in no other bucket, owner included', () => {
+    assert.equal(showRouteToggle(bucketIII, NOW), true);
+    for (const profile of [none, bucketI, bucketII, owner, null, undefined]) {
+      assert.equal(showRouteToggle(profile as never, NOW), false);
+    }
+    assert.equal(showRouteToggle({ ...(owner as object), connections: { openrouter: openrouter() } } as never, NOW), true);
+  });
+
+  test('it reads the stored route and treats anything else as auto', () => {
+    assert.equal(currentRoute({ settings: { inferenceRoute: 'openrouter' } } as never), 'openrouter');
+    for (const value of ['auto', undefined, 'bloomwinnow', 7, null]) {
+      assert.equal(currentRoute({ settings: { inferenceRoute: value } } as never), 'auto');
+    }
+    assert.equal(currentRoute(null), 'auto');
+  });
+});
 
 describe('the connected card', () => {
   test('says what the user may read and nothing about a key', () => {
-    const card = openrouterCard(connected, NOW)!;
+    const card = openrouterCard(bucketI, NOW)!;
     assert.equal(card.label, 'vid2lang');
     assert.equal(card.limit, '$10.00 on the key');
     assert.match(card.expires, /^expires /);
@@ -49,19 +96,15 @@ describe('the connected card', () => {
   test('is absent when nothing is connected', () => {
     assert.equal(openrouterCard(none, NOW), null);
     assert.equal(openrouterCard(null, NOW), null);
+    assert.equal(openrouterCard(bucketII, NOW), null);
   });
 });
 
-describe('whose account answers', () => {
-  test('theirs once OpenRouter is connected, the owner\'s otherwise', () => {
-    assert.match(whoPaysSentence(connected, NOW), /your OpenRouter account/);
-    for (const profile of [none, null, undefined]) {
-      assert.match(whoPaysSentence(profile, NOW), /owner's setup/);
-    }
-  });
-  test('an expired key puts someone back on the owner\'s', () => {
-    const expired = { connections: { openrouter: openrouter({ expiresAt: ts('2026-12-01T00:00:00Z') }) } } as never;
-    assert.match(whoPaysSentence(expired, NOW), /owner's setup/);
+describe('what the page says about each bucket', () => {
+  test('every bucket has a sentence, and each is different', () => {
+    const lines = (['i', 'ii', 'iii', 'none'] as const).map(bucketSentence);
+    assert.equal(new Set(lines).size, 4);
+    assert.match(lines[2]!, /bloomwinnow first.*last paid backup/);
   });
 });
 
@@ -81,6 +124,7 @@ describe('the OpenRouter callback', () => {
 });
 
 describe('the monthly limit control', () => {
+  const ii = { owner: false, connections: { bloomwinnow: { machineId: 'm' } } } as never;
   const i = { owner: false, connections: { openrouter: { label: 'k', source: 'pasted', monthlyCapUsd: 20 } } } as never;
   test('shown to someone who pays for their own AI, never to the owner or to nobody', () => {
     assert.equal(spendLimitView(i, NOW).show, true);
@@ -91,7 +135,7 @@ describe('the monthly limit control', () => {
   test('it shows the cap they set, else the connection\'s, else ten', () => {
     assert.equal(spendLimitView({ ...(i as object), settings: { spendCapUsd: 4 } } as never, NOW).capUsd, 4);
     assert.equal(spendLimitView(i, NOW).capUsd, 20);
-    assert.equal(spendLimitView(none, NOW).capUsd, 10);
+    assert.equal(spendLimitView(ii, NOW).capUsd, 10);
   });
   test('what is typed is a dollar amount or nothing', () => {
     assert.equal(parseSpendCap('10'), 10);
@@ -101,5 +145,8 @@ describe('the monthly limit control', () => {
     for (const bad of ['', 'ten', '-1', '10001', '1e3', '1.234', '1,000', '$', '10 dollars', 'NaN', 'Infinity']) {
       assert.equal(parseSpendCap(bad), null, bad);
     }
+  });
+  test('bucket none is told whose setup it is on', () => {
+    assert.match(bucketSentence('none'), /owner's setup/);
   });
 });

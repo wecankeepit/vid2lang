@@ -136,7 +136,12 @@ class LocalStorage:
         return storage_path
 
     def signed_url(self, storage_path: str, hours: int = 2) -> str:
-        """There is no signing without a bucket."""
+        """There is no signing without a bucket.
+
+        A local mirror cannot produce a URL a third party can fetch, and returning a
+        `file://` path that bloomwinnow would fail to download is worse than saying so: the
+        failure would arrive inside a paid job rather than here.
+        """
         raise NotImplementedError(
             "a signed URL needs the real bucket; local storage cannot produce one"
         )

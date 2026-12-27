@@ -1,5 +1,10 @@
 """Windowing long audio past the model's 40-second ceiling, without changing the answer.
 
+Meta's omnilingual README says only audio under 40 seconds is accepted by the CTC suite, and
+wav2vec2-family encoders have the same practical limit for the same likely reason (attention over
+the frame sequence). The caller must not have to care: it sends a part of whatever length the
+seat order chose.
+
 **The chunking is of the emissions, not of the alignment.** A CTC emission matrix is frames by
 vocabulary, so emissions computed for consecutive windows can be concatenated along the time axis
 and aligned **once**, against the whole token sequence, as if the model had seen the part whole.

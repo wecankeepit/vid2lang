@@ -71,7 +71,12 @@ def forced_align(
     tokens: list[int],
     blank_id: int = 0,
 ) -> list[TokenSpan]:
-    """The best path through the CTC lattice, as one span per token."""
+    """The best path through the CTC lattice, as one span per token.
+
+    `log_probs` is `(frames, vocabulary)`. Raises when the transcript cannot fit the audio, which
+    is a real and common case — a seat that returned far more words than the part can hold is
+    itself evidence, and silently truncating would turn that evidence into plausible times.
+    """
     if log_probs.ndim != 2:
         raise ValueError("log_probs must be (frames, vocabulary)")
     frames = log_probs.shape[0]

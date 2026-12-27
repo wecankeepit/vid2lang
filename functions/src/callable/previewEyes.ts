@@ -3,7 +3,8 @@ import { logger } from 'firebase-functions';
 import { watchUrl, eyesModelRates } from '@vid2lang/shared';
 import { requireAllowlisted } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
-import { GEMINI_API_KEY } from '../lib/secrets.js';
+import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
+import { scrubGatewayIds } from '../lib/bloomwinnowVideo.js';
 import {
   analyzeEyes,
   EYES_MODEL,
@@ -64,7 +65,7 @@ export interface PreviewEyesResponse extends EyesAnalyzeResult {
 }
 
 export const previewEyes = onCall<PreviewEyesRequest, Promise<PreviewEyesResponse>>(
-  { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY], timeoutSeconds: 900, memory: '1GiB' },
+  { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY], timeoutSeconds: 900, memory: '1GiB' },
   async (request) => {
     await requireAllowlisted(request);
 
@@ -140,8 +141,11 @@ export const previewEyes = onCall<PreviewEyesRequest, Promise<PreviewEyesRespons
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // The log keeps the gateway's own words; the browser gets them without bloomwinnow's
+      // internal account id, which is an identifier inside somebody else's system and means
+      // nothing to the person reading the preview.
       logger.error('eyes preview failed', { videoId, mode, model, message });
-      throw new HttpsError('internal', message.slice(0, 500));
+      throw new HttpsError('internal', scrubGatewayIds(message).slice(0, 500));
     }
   },
 );

@@ -16,7 +16,10 @@ def test_a_clean_transcript_is_accepted() -> None:
 
 
 def test_a_few_bad_words_are_tolerated() -> None:
-    """A true transcript still has the odd badly-aligned word. Refusing on one would send a"""
+    """A true transcript still has the odd badly-aligned word. Refusing on one would send a
+
+    `retryOf` for every part and walk the whole seat order on noise.
+    """
     scores = [-0.3] * 95 + [-5.0] * 5
     assert judge(scores, "Latn").accepted
 
@@ -59,7 +62,9 @@ def test_arabic_and_chinese_are_not_refused_for_being_arabic_and_chinese() -> No
 
 
 def test_an_unknown_script_gets_the_most_forgiving_floor_not_the_strictest() -> None:
-    """checked. Between those, the cheap mistake is the refusal -- so an unknown script must not
+    """A wrong refusal burns a seat turn and a retry; a wrong acceptance ships a caption nobody
+
+    checked. Between those, the cheap mistake is the refusal -- so an unknown script must not
     inherit the strictest floor by accident.
     """
     assert floor_for("Mystery") == UNKNOWN_SCRIPT_FLOOR
@@ -70,7 +75,10 @@ def test_an_unknown_script_gets_the_most_forgiving_floor_not_the_strictest() -> 
 
 
 def test_the_why_carries_the_figures_not_just_the_verdict() -> None:
-    """"the alignment score was low" is not something anyone can act on."""
+    """A rejection sends `retryOf` with a `why`, and the next seat's operator reads it.
+
+    "the alignment score was low" is not something anyone can act on.
+    """
     why = judge([-0.2] * 80 + [-6.0] * 20, "Latn").why
     assert "20/100" in why
     assert "-2.0" in why

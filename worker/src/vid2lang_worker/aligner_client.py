@@ -36,10 +36,6 @@ RESULT_ENV = "ALIGNER_RESULT"
 JOB_ID = "vid2lang-aligner"
 DEFAULT_REGION = "us-central1"
 
-#: Under `gateway-media/` at the manager's instruction. The bucket's lifecycle rule deletes that
-#: prefix at a day old, which suits a manifest and a result -- both are read within one execution
-#: and what matters from them is copied into Firestore. A re-alignment writes a fresh manifest
-#: rather than reusing an old one, so nothing here needs to outlive the day.
 PREFIX = "gateway-media/aligner"
 
 #: The job's own `timeoutSeconds` is 1800. Waiting longer than the job can run is waiting for

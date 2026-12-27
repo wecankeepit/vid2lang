@@ -67,6 +67,8 @@ service firebase.storage {
     }
 
     /**
+     * The short-lived copy handed to bloomwinnow for a video ask.
+     *
      * Closed to every client, in both directions. Be honest about what this block adds:
      * **nothing, in enforcement terms.** Storage rules grant on any matching `allow`, so a
      * second `if false` cannot deny harder than the catch-all already does, and it would not

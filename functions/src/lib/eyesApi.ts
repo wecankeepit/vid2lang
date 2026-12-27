@@ -1,18 +1,3 @@
-/**
- * The eyes API's decisions, kept out of the routes so they can be tested without an emulator.
- *
- * The contract is `docs/EYES-API.md`; the interface with the worker is
- * `packages/shared/src/types/eyesApi.ts`. This file is the Functions half of that interface:
- * it makes the request's id, validates what a caller sent, and turns what the worker stored
- * into what a caller gets. Two of its rules exist because the obvious implementation would be
- * wrong in a way nobody would notice until somebody relied on the answer.
- *
- *  - **Sound is removed here, from the way each window was made, and the worker is not
- *    trusted to have done it.** Only an answer made from the video file itself is credited;
- *    nothing reads a `heard` flag, because there is none to read.
- *  - **A field the worker did not deliver is absent, never an empty list.** An empty `events`
- *    array means "none were described", and a caller must not read a gap as an answer.
- */
 
 import { createHash } from 'node:crypto';
 import {
@@ -26,6 +11,7 @@ import {
   EyesStoredResult,
   EyesStoredWindow,
   isEyesFailureReason,
+  soundVerdict,
   type EyesFailureOut,
   type EyesFailureReason,
   type EyesGrain,
@@ -214,7 +200,7 @@ export function parseEyesRequest(body: unknown): ParsedEyesRequest {
  * Derived from the account, the **source** (a YouTube id or an `up_` id), `mode`, `start`,
  * `end`, `grain` and the schema version. **Not** from `allowPaid`, `maxCostUsd` or `fresh`:
  * those change how a request is paid for, not what it asks, and the paid retry that
- * `inference_unavailable` invites must reach the same document.
+ * `seats_unavailable` invites must reach the same document.
  *
  * `start` and `end` go in as fixed one-decimal strings so `70` and `70.0` and `70.04` are one
  * request. Overview carries no range and no grain: `grain` is range-only.
@@ -262,19 +248,21 @@ export function eyesVersion(
 
 // ----------------------------------------------------------------------- hearing (6.3)
 
-/**
- * What a window's sound is worth.
- *
- * **Frames first.** Sampled frames carry no audio whoever answered. After that, only an answer
- * the API gave from the video file is credited; anything unsaid is not.
- */
 export function windowSoundCredit(window: {
   way?: string | null;
+  whyPaid?: string | null;
   answeredBy?: string | null;
+  modelSurface?: string | null;
 }): EyesWindowSound {
+  const verdict = soundVerdict(window);
+  const paid = Boolean(window.whyPaid) || window.answeredBy === 'api';
+
   if (window.way === 'frames') return { credit: 'none', basis: 'frames' };
-  if (window.answeredBy === 'api') return { credit: 'credited', basis: 'paid_api_file' };
-  return { credit: 'none', basis: 'not_credited' };
+  if (verdict === 'silent') return { credit: 'none', basis: 'seat_not_credited' };
+  if (paid) return { credit: 'credited', basis: 'paid_api_file' };
+  if (window.way !== 'file') return { credit: 'none', basis: 'seat_not_credited' };
+  if (verdict === 'caution') return { credit: 'caution', basis: 'seat_published_unmeasured' };
+  return { credit: 'credited', basis: 'seat_measured_hearing_file' };
 }
 
 // ------------------------------------------------------------------------------ building
@@ -289,7 +277,7 @@ function iso(value: Stamp): string | null {
 
 export interface BuildContext {
   worker: { online: boolean; lastSeenAt: string | null };
-  /** Computed by the caller for a `inference_unavailable` failure; `null` when unreadable. */
+  /** Computed by the caller for a `seats_unavailable` failure; `null` when unreadable. */
   paidOption: EyesPaidOption | null;
   /** The text of vid2lang's own transcript, for `overview.heard.speech`; `null` if none. */
   transcriptText: string | null;
@@ -300,12 +288,6 @@ export function failureOut(
   paidOption: EyesPaidOption | null,
 ): EyesFailureOut {
   const known = isEyesFailureReason(stored?.reason);
-  /**
-   * **A reason nobody told us about is `invalid_output`, retryable.** The alternative, passing
-   * it through, would hand a caller a code its own table cannot classify, and treating an
-   * unknown one as final would mislabel a transient failure as permanent. Never derived from
-   * the message text.
-   */
   const reason: EyesFailureReason = known ? (stored!.reason as EyesFailureReason) : 'invalid_output';
   const message =
     typeof stored?.message === 'string' && stored.message
@@ -320,7 +302,7 @@ export function failureOut(
     retryable: EYES_FAILURE_RETRYABLE[reason],
     windows,
   };
-  if (reason === 'inference_unavailable' && paidOption) out.paidOption = paidOption;
+  if (reason === 'seats_unavailable' && paidOption) out.paidOption = paidOption;
   return out;
 }
 
@@ -337,7 +319,7 @@ export interface PaidAsk {
  * The worker admits a paid ask only while `spent + billed so far + that ask's cap` fits the
  * limit, one ask after another. So the last ask is the one that binds, and the question is
  * not whether the sum of every cap fits (a ceiling nobody reaches: bills follow usage, and
- * the cap clears the price of the whole output allowance) but whether every
+ * the cap clears the gateway's own price of the whole output allowance) but whether every
  * ask before the last bills about its estimate and the last is then still admitted at its
  * cap. A single ask (an overview, or a range of one piece) is just `spent + cap`.
  *
@@ -378,12 +360,13 @@ function windowsOut(stored: unknown[]): { out: EyesWindowOut[]; bad: boolean } {
       billUncertain: w.billUncertain,
       madeFrom: {
         channel: made.answeredBy ?? null,
-        service: made.modelSurface ?? null,
+        seat: made.modelSurface ?? null,
         way: made.way ?? null,
         saw: made.saw ?? null,
         fps: made.fps ?? null,
         model: made.model ?? null,
         modelIsDefault: made.modelIsDefault ?? null,
+        searched: made.searched ?? null,
         transcriptLines: made.transcriptLines ?? null,
         clip: made.clip ?? null,
       },
@@ -412,13 +395,20 @@ function warningsOut(
     if (w && typeof w.code === 'string' && typeof w.message === 'string') add(w);
   }
   /**
-   * The worker names them, and when it does not, the pending entries are enough to name them here: a
-   * caller must never have to infer a short answer from a missing tail. Pending cannot mean anything
-   * else on a request that is finished.
+   * **A request stopped partway is `done`, with the span it did not ask in `coverage.gaps` and
+   * a `pending` entry in `windows[]` for each piece never asked.** Two causes, two codes:
+   * the month limit or the request's own ceiling closed the paid route (`spend_held_partway`),
+   * or paid was never allowed and every seat declined a later piece
+   * (`seats_unavailable_partway`). The worker names them, and when it does not, the pending
+   * entries are enough to name them here: a caller must never have to infer a short answer
+   * from a missing tail. Which code follows from the request alone, because a seat can only
+   * be the last resort of a request that never offered paid: `allowPaid` false is the seats
+   * case, `allowPaid` true is the spend case. Pending cannot mean anything else on a request
+   * that is finished.
    */
   const pendingWindows = finished ? windows.filter((w) => w.status === 'pending') : [];
   const unasked = pendingWindows.map((w) => w.index);
-  const partwayCodes = ['spend_held_partway', 'inference_unavailable_partway'];
+  const partwayCodes = ['spend_held_partway', 'seats_unavailable_partway'];
   const named = warnings.some((w) => partwayCodes.includes(w.code));
   const heldPartway = unasked.length > 0 || named;
   if (unasked.length && !named) {
@@ -432,8 +422,8 @@ function warningsOut(
             windows: unasked,
           }
         : {
-            code: 'inference_unavailable_partway',
-            message: `Nothing could answer the rest without spending, and paid was not allowed: ${count} (${span}) were never answered and are not in this answer.`,
+            code: 'seats_unavailable_partway',
+            message: `No subscription seat answered the rest, and paid was not allowed: ${count} (${span}) were never answered and are not in this answer.`,
             windows: unasked,
           },
     );
@@ -448,10 +438,17 @@ function warningsOut(
     }
   }
   for (const w of windows) {
+    if (w.madeFrom.searched === true) {
+      add({
+        code: 'searched_web',
+        message: 'The seat searched the web while answering; some of it may not be in the video.',
+        window: w.index,
+      });
+    }
     if (w.madeFrom.transcriptLines === 0) {
       add({
         code: 'transcript_missing',
-        message: 'No transcript was available for this window; the model was told so.',
+        message: 'No transcript was available for this window; the seat was told so.',
         window: w.index,
       });
     }
@@ -459,6 +456,13 @@ function warningsOut(
       add({
         code: 'offset_inexact',
         message: 'Where the clip began is not exactly known; no time here is held to 1 s.',
+        window: w.index,
+      });
+    }
+    if (w.sound.credit === 'caution') {
+      add({
+        code: 'sound_unchecked',
+        message: 'Sound was described by a seat whose hearing has not been checked.',
         window: w.index,
       });
     }
@@ -528,6 +532,7 @@ export function buildEyesObject(
   const cost = {
     usd: round6(windows.reduce((sum, w) => sum + w.costUsd, 0)),
     paidUsd: round6(windows.filter((w) => w.route === 'paid').reduce((sum, w) => sum + w.costUsd, 0)),
+    windowsOnSubscription: windows.filter((w) => w.route === 'subscription' && w.status === 'done').length,
     windowsPaid: windows.filter((w) => w.route === 'paid' && w.status === 'done').length,
   };
   const empty = { shots: null, movers: null, events: null, onScreenText: null, sound: null, overview: null };
@@ -568,11 +573,6 @@ export function buildEyesObject(
   // done
   const parsed = EyesStoredResult.safeParse(doc.result);
   if (!parsed.success || badWindows || !windows.length) {
-    /**
-     * A `done` the worker wrote that does not validate is not shown. The caller gets a typed,
-     * retryable failure instead of a document it cannot trust, and nothing from the bad
-     * result escapes (no partial content).
-     */
     return failedWith(
       {
         reason: 'invalid_output',
@@ -659,8 +659,6 @@ export function buildEyesObject(
         ? result.onScreenText.map((t) => withHonestPrecision(t, windows))
         : null,
     sound,
-    // Part boundaries are orientation, never measurement: `precisionSeconds` is null in v1
-    // whatever the worker wrote.
     overview: overview ? { ...overview, time: { ...overview.time, precisionSeconds: null } } : null,
   };
 }

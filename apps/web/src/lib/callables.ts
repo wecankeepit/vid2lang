@@ -115,7 +115,7 @@ interface CreateJobRequest {
   videoIds: string[];
   /** Absent for an upload job: uploads are Gemini-only, and the Function decides. */
   engines?: ReportKind[];
-  /** The name is historical. */
+  /** Free jobs only: transcribe the audio (by a subscription seat) instead of using captions. The name is historical. */
   whisper?: boolean;
   /** Files already uploaded to this user's own prefix in the bucket. */
   uploads?: UploadItem[];
@@ -205,6 +205,32 @@ export async function queueFilePath(
   const call = callable<{ videoId: string; runId: string }, QueueFilePathResponse>(
     'queueFilePath',
   );
+  return (await call({ videoId, runId })).data;
+}
+
+export interface WebReaskStatus {
+  available: boolean;
+  why: string | null;
+  alreadyAsked: boolean;
+}
+
+/**
+ * Whether a subscription seat can be asked about a content-blocked video, and why not.
+ *
+ * Asked before the button is drawn. The worker re-reads the switch when the task runs and
+ * refuses on its own if it has gone off since, so a stale `available: true` here costs a
+ * queued task that settles as "not offered", never a paid call.
+ */
+export async function webReaskStatus(videoId: string, runId: string): Promise<WebReaskStatus> {
+  const call = callable<{ videoId: string; runId: string }, WebReaskStatus>('webReaskStatus');
+  return (await call({ videoId, runId })).data;
+}
+
+export async function startWebReask(
+  videoId: string,
+  runId: string,
+): Promise<{ taskId: string }> {
+  const call = callable<{ videoId: string; runId: string }, { taskId: string }>('startWebReask');
   return (await call({ videoId, runId })).data;
 }
 

@@ -1,0 +1,22 @@
+{
+  "description": "The OpenRouter model table, one copy of the numbers. Read by functions/test/openrouterModels.test.ts (TypeScript, MODEL_TABLE) and meant to be read by a worker test against router_openrouter.MODEL_TABLE, so the two tables cannot drift. Rows are stage 0's measurements (docs/MULTI-USER.md section 3.3a, 2026-12-19) except text rows, which are chosen by price and not measured. Prices are OpenRouter's listing the same day, USD per token (audio: USD per second). `shape` uses the worker's words: text, video, transcript (TypeScript calls transcript `audio`).",
+  "rows": [
+    { "level": "fast", "shape": "text", "id": "google/gemini-3.1-flash-lite", "promptUsdPerToken": 2.5e-7, "completionUsdPerToken": 1.5e-6, "measured": false },
+    { "level": "standard", "shape": "text", "id": "google/gemini-3.5-flash", "promptUsdPerToken": 1.5e-6, "completionUsdPerToken": 9e-6, "measured": false },
+    { "level": "best", "shape": "text", "id": "google/gemini-4-neon", "promptUsdPerToken": 3e-6, "completionUsdPerToken": 1.5e-5, "measured": false },
+    { "level": "fast", "shape": "video", "id": "google/gemini-3.1-flash-lite", "promptUsdPerToken": 2.5e-7, "completionUsdPerToken": 1.5e-6, "youtube": true, "videoTokensPerSecond": 91, "servesTightTime": false, "measured": true },
+    { "level": "standard", "shape": "video", "id": "google/gemini-3.5-flash", "promptUsdPerToken": 1.5e-6, "completionUsdPerToken": 9e-6, "youtube": true, "videoTokensPerSecond": 91, "servesTightTime": true, "measured": true },
+    { "level": "standard", "shape": "transcript", "id": "openai/whisper-1", "usdPerAudioSecond": 0.0001, "timeCoarse": true, "measured": true }
+  ],
+  "notInTypescript": [
+    {
+      "level": "fast",
+      "shape": "video",
+      "why": "Descriptions only: it puts a boundary every second whatever is on screen, so a tight time must go up to standard. The Python router knows the ask's precision and keeps the row; a Functions caller does not state one, so serving fast video there would hand a tight-time ask an unusable answer. A Functions video ask at level fast is no_model."
+    }
+  ],
+  "policyNotRows": [
+    "A Gemini model never goes in a transcript slot: its audio times drift up to 30 s early.",
+    "No `best` video or transcript row yet (gemini-4-neon on video, and a word-time transcriber, are not measured). Python serves an ask for best from standard; TypeScript answers no_model rather than fall quietly to another level."
+  ]
+}

@@ -1,10 +1,20 @@
 """The shared transcript floor.
 
+Engine-independent by design: whichever arm produced the analysis, the primary transcript
+is the same one, so a disagreement between arms is a disagreement about the video and not
+about the words. Caption tracks come from yt-dlp; an audio-only download is transcribed by the
+audio route (`audio_transcript.py`, asked of bloomwinnow) when there is no manual track that
+survives being checked.
+
 Order: a *validated* manual caption track, then the audio transcript, then YouTube's automatic
 captions. Manual captions come first only when they pass — see `validation.py` for what "pass"
 means and why a manual track cannot simply be trusted. The audio transcript comes ahead of the
 automatic track because it is the better transcription of the same audio, not merely the last
 resort.
+
+**No model runs on this machine.** There is no local transcriber and no fallback to one: the
+audio is asked of a subscription seat (a capped paid call last), and a failure there is a typed
+failure. A test fails if any worker module imports a local inference library.
 """
 
 from __future__ import annotations
@@ -43,7 +53,9 @@ SOURCES = (
     "whisper_tiny",
     "gemini_nonverbatim",
     "none_no_speech",
-    "audio_transcript",
+    # Made by asking bloomwinnow's audio route (a subscription seat, last a capped paid call).
+    # Which seat or model answered each part is on `Transcript.transcription`, not in the name.
+    "bloomwinnow_audio",
 )
 
 #: Preferred caption languages, in order. English first because that is what this archive is
@@ -104,8 +116,10 @@ class Transcript:
     #: the transcript task, because translating costs money and only the final transcript
     #: earns it — an interim auto-caption track that Whisper is about to replace does not.
     translation: dict[str, Any] | None = None
-    #: None for every other source, and left out of `as_dict` then so a Whisper transcript is
-    #: byte-for-byte what it was before this field existed.
+    #: How a `bloomwinnow_audio` transcript was made, part by part: which seat or model
+    #: answered, by which way, at what cost, how the parts were joined. None for every other
+    #: source, and left out of `as_dict` then so a Whisper transcript is byte-for-byte what it
+    #: was before this field existed.
     transcription: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -804,8 +818,10 @@ TRANSCRIPT_FAILURE_REASONS = (
     "video_unavailable",
     "too_long",
     "transcription_failed",
-    # Not retryable: shared types it as such (TRANSCRIPT_FAILURE_RETRYABLE) and Functions passes
-    # it through. The refusal's kind and detail are kept in the message.
+    # A subscription seat refused the audio on content grounds, which is final: asking again
+    # is refused again, and the paid call never takes a refusal. Not retryable: shared types it
+    # as such (TRANSCRIPT_FAILURE_RETRYABLE) and Functions passes it through. The refusal's kind
+    # and detail are kept in the message.
     "transcription_refused",
 )
 
@@ -896,7 +912,9 @@ def for_video(
         on_interim(interim)
 
     if captions_only:
-        # A free job that did not ask for the audio to be transcribed.
+        # A free job that did not ask for the audio to be transcribed. Captions for a large
+        # channel take minutes and transcribing a long video takes a seat's minutes, so running
+        # it because none of the captions validated would be spending a resource nobody offered.
         #
         # This is not a change to the floor: an audio transcript still beats an automatic one
         # wherever both exist. It decides whether one is made at all.

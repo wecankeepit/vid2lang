@@ -1,12 +1,3 @@
-/**
- * The captions view of a transcript, for V-tour.
- *
- * The contract is `docs/CAPTIONS-API.md`; this is the part of it that is a decision rather
- * than plumbing, kept out of the route so it can be tested without an emulator.
- *
- * Two of these rules exist because the obvious implementation would have been wrong in a way
- * nobody would notice until a tour stop played the wrong thing.
- */
 
 import { createHash } from 'node:crypto';
 import {
@@ -29,6 +20,11 @@ import {
  * Naming the acceptable sources rather than the unacceptable ones means a non-verbatim
  * source added later is excluded **by default**, instead of being served as captions until
  * somebody notices. A denylist would have had to be remembered; this has to be chosen.
+ *
+ * Every Whisper size is here because reports made before 2026-12-18 carry whichever one the
+ * `whisperModelSize` setting then selected, and a caller must not branch on it. Nothing writes
+ * a `whisper_*` source now: the audio is transcribed by a subscription seat
+ * (`bloomwinnow_audio`), with a capped paid Gemini Flash-Lite call only as a last resort.
  */
 export const VERBATIM_SOURCES: ReadonlySet<string> = new Set<TranscriptSource>([
   'youtube_manual',
@@ -38,9 +34,9 @@ export const VERBATIM_SOURCES: ReadonlySet<string> = new Set<TranscriptSource>([
   'whisper_small',
   'whisper_base',
   'whisper_tiny',
-  // It writes what was said, fillers included, so it is speech and servable as captions; it is
-  // not Whisper and must not be named so.
-  'audio_transcript',
+  // A subscription seat transcribing the audio. It writes what was said, fillers included,
+  // so it is speech and servable as captions; it is not Whisper and must not be named so.
+  'bloomwinnow_audio',
 ]);
 
 export function isVerbatim(source: string | null | undefined): boolean {
@@ -57,17 +53,6 @@ export interface WorkerLiveness {
   lastSeenAt: string | null;
 }
 
-/**
- * Whether any worker is alive, over **every** document in `workers/`.
- *
- * Never a lookup by hostname. The documents are keyed by host and the host comes from DHCP:
- * the same Mac mini has written under both `Example-Mac-mini.local` and `Example-Mini.lan`
- * after a network change between restarts, and both documents are in the collection now. A
- * reader that looked up one name would have reported a healthy worker as offline for as long
- * as the name stayed changed, for a reason invisible from outside the machine.
- *
- * Stale documents from former names are left alone; they are simply not fresh.
- */
 export function workerLiveness(
   lastSeenAts: readonly (Date | null | undefined)[],
   now: Date = new Date(),
@@ -114,10 +99,6 @@ export function captionsVersion(parts: {
   for (const cue of parts.cues) {
     feed(String(cue.i));
     feed(String(cue.start));
-    // `end` is in here and is the reason this hashes the response rather than reusing
-    // `transcriptFingerprint`: that fingerprint covers a segment's start, speaker and text
-    // but not its end, so a re-transcription that moved only cue endings would leave it
-    // unchanged — and V-tour would keep caption timing that no longer matches the video.
     feed(String(cue.end));
     feed(cue.original);
     feed(cue.translated);
@@ -171,25 +152,6 @@ export function etagFor(version: string): string {
   return `"${version}"`;
 }
 
-/**
- * The query parameter that stands in for `If-None-Match`.
- *
- * **Because Firebase Hosting does not forward the header to a rewritten Function.** Measured
- * against the deployed service: `If-None-Match: *` — which `etagMatches` accepts
- * unconditionally — was answered `304` on the direct Cloud Run URL and `200` through
- * `your-project-id.web.app`, while Hosting's own static files answered `304`. So Hosting performs
- * conditional requests for what it serves itself and drops the condition on the rewrite hop.
- * V-tour reaches this API through that hop, so without this parameter it has no conditional
- * request at all — and would never have been told, because a 304 that becomes a 200 keeps
- * working and merely stops saving anything.
- *
- * `ifNoneMatch` rather than `version`, deliberately. It names the HTTP semantic it replaces,
- * so a reader who knows the header knows this takes a list, a weak tag and `*` as well.
- * `version` is already the name of this field **in the response body**, and a request
- * parameter called `version` reads as "serve me this version" — a request to fetch a
- * particular one, which this is not and which would be a reasonable thing to add later.
- * Leaving that name free avoids building a collision.
- */
 export const IF_NONE_MATCH_PARAM = 'ifNoneMatch';
 
 /**
@@ -225,33 +187,12 @@ export interface Cue {
   translated: string | null;
 }
 
-/**
- * Cues overlapping `[start, end]`, with their own absolute timestamps kept.
- *
- * Overlap, not containment: a cue that begins before the window and runs into it is being
- * spoken during the window, and dropping it would silence the first line of every slice. The
- * times are not shifted to zero — V-tour plays against the video's own timeline.
- */
 export function sliceCues(cues: readonly Cue[], start?: number, end?: number): Cue[] {
   const from = start ?? Number.NEGATIVE_INFINITY;
   const to = end ?? Number.POSITIVE_INFINITY;
   return cues.filter((cue) => cue.end >= from && cue.start <= to);
 }
 
-/**
- * The cues a transcript carries, in the contract's shape.
- *
- * **Built on `buildCues`, not beside it.** The watch page already needs a cue's timing, and
- * the rule for a segment with no `end_seconds` is not obvious: use the next segment's start
- * where there is one, and four seconds only for the last cue, because stretching an
- * eight-word line to the next start left it on screen through the silence after it. A second
- * implementation here would have been a second rule, and the two would have disagreed about
- * the same video — exactly the gap this project keeps finding defects in.
- *
- * `translated` is `null` rather than the original when there is no translation. The contract
- * has V-tour fall back to the untranslated video with a note; putting the Greek in the field
- * labelled `translated` would make that decision impossible to take.
- */
 export function cuesFrom(
   transcript: Pick<Transcript, 'segments' | 'translation'>,
   needsTranslation: boolean,

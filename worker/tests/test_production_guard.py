@@ -1,5 +1,11 @@
 """A test process may not hold a handle to the real project.
 
+The counterpart of ``functions/test/productionGuard.test.ts``. The Functions side had the
+incident — on 2026-12-15 a direct ``tsx --test`` run wrote ``bloomwinnowAsks/2026-12-15`` into
+production — and the worker has the same shape of hole: ``config.service_account`` resolves
+``~/.config/vid2lang/service-account.json`` whether or not anybody meant it to, so a test that
+reached the Firestore factory would get production with full credentials.
+
 No worker test reaches it today. "No test does today" is what these assertions keep true.
 """
 

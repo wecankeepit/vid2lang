@@ -1,7 +1,11 @@
 import {
+  bucketOf,
+  effectiveConnections,
   MAX_USER_SPEND_CAP_USD,
-  paysForOwnAi,
+  routeApplies,
   userMonthlyCapUsd,
+  type Bucket,
+  type InferenceRoute,
   type UserDoc,
 } from '@vid2lang/shared';
 import { formatUsd } from './format.js';
@@ -17,6 +21,22 @@ import { formatUsd } from './format.js';
  */
 
 type Profile = Pick<UserDoc<{ toMillis(): number }>, 'owner' | 'connections' | 'settings'> | null | undefined;
+
+export function bucketFor(profile: Profile, now: Date = new Date()): Bucket {
+  return bucketOf(effectiveConnections(profile ?? null), now);
+}
+
+/**
+ * The inferenceRoute toggle exists **only in bucket iii**: a person with one of the two has no
+ * choice to make, and a toggle that did nothing for them would be a control that lies.
+ */
+export function showRouteToggle(profile: Profile, now: Date = new Date()): boolean {
+  return routeApplies(bucketFor(profile, now));
+}
+
+export function currentRoute(profile: Profile): InferenceRoute {
+  return profile?.settings?.inferenceRoute === 'openrouter' ? 'openrouter' : 'auto';
+}
 
 export interface OpenRouterCard {
   label: string;
@@ -53,20 +73,27 @@ export function openrouterCard(profile: Profile, now: Date = new Date()): OpenRo
   };
 }
 
-/** Whose account answers this person's work, in a line. */
-export function whoPaysSentence(profile: Profile, now: Date = new Date()): string {
-  return paysForOwnAi(profile, now)
-    ? 'Your AI runs on your OpenRouter account.'
-    : "Nothing of your own is connected, so your AI runs on the owner's setup.";
+/** What the page says each bucket means, in a line. */
+export function bucketSentence(bucket: Bucket): string {
+  switch (bucket) {
+    case 'i':
+      return 'Your AI runs on your OpenRouter account.';
+    case 'ii':
+      return 'Your AI runs through bloomwinnow, on whatever you pay for there.';
+    case 'iii':
+      return 'Your AI runs through bloomwinnow first, with your OpenRouter account as the last paid backup.';
+    case 'none':
+      return 'Nothing of your own is connected, so your AI runs on the owner\'s setup.';
+  }
 }
 
 /**
- * The monthly limit control: shown to anyone who pays for their own AI and
+ * The monthly limit control: shown to anyone who pays for their own AI (any bucket but none) and
  * never to the owner, whose spending is the shared pot's and is set elsewhere. It is
  * `settings.spendCapUsd`, a different field from the owner's per-engine `monthlySpendCapUsd`.
  */
 export function spendLimitView(profile: Profile, now: Date = new Date()): { show: boolean; capUsd: number } {
-  const show = profile?.owner !== true && paysForOwnAi(profile, now);
+  const show = profile?.owner !== true && bucketFor(profile, now) !== 'none';
   return { show, capUsd: userMonthlyCapUsd(profile) };
 }
 

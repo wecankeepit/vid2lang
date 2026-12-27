@@ -80,6 +80,8 @@ mkdirSync(outDir, { recursive: true });
           usdPerMillionOutput: GEMINI.usdPerMillionOutput.current,
           assumedOutputTokens: GEMINI.assumedOutputTokens,
         },
+        //: Not Gemini's, but priced in the same decision: the worker weighs a seat's saving
+        //: against what it costs to let the gateway read the file out of our bucket.
         gcs: {
           usdPerGigabyteEgress: GCS.usdPerGigabyteEgress,
         },

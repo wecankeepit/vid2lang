@@ -1,4 +1,15 @@
 import { GoogleGenAI, PartMediaResolutionLevel } from '@google/genai';
+import { requestIdFor } from './bloomwinnow.js';
+import { askVideo, measureVideo, readVideoJob } from './inference/router.js';
+import {
+  BloomwinnowVideoError,
+  inputTokenRatio,
+  isHeldReason,
+  plumbingReason,
+  type RefusalKind,
+  type VideoMeasurement,
+  type VideoSpec,
+} from './bloomwinnowVideo.js';
 import { logger } from 'firebase-functions';
 import {
   AnalysisResult,
@@ -284,6 +295,170 @@ export class GeminiArm {
       inputTokens: usage.total_input_tokens ?? 0,
       outputTokens: usage.total_output_tokens ?? 0,
       totalTokens: usage.total_tokens ?? 0,
+    };
+  }
+
+  /**
+   * The one spec both the measurement and the ask are built from.
+   *
+   * This is the shape of the fix from `aadb521`, moved up a layer. The fps bug was a
+   * measurement and a call built separately, where the second dropped a field the first
+   * sent — and the gateway's own §15.20 builds both its bodies from one normalized object
+   * for the same reason. `bloomwinnowSpec` is ours.
+   */
+  private bloomwinnowSpec(
+    videoId: string,
+    options: AnalyzeChunkOptions,
+  ): Omit<VideoSpec, 'requestId' | 'capUsd'> {
+    const clip = clipSpec(options);
+    return {
+      url: watchUrl(videoId),
+      prompt: `${this.systemInstruction()}\n\n${USER_PROMPT}`,
+      ...(options.startOffsetSeconds != null ? { startSeconds: options.startOffsetSeconds } : {}),
+      ...(options.endOffsetSeconds != null ? { endSeconds: options.endOffsetSeconds } : {}),
+      fps: clip?.fps ?? null,
+      resolution: RESOLUTION,
+      processing: 'static',
+      model: MODEL,
+      outputSchema: ANALYSIS_JSON_SCHEMA as unknown as Record<string, unknown>,
+    };
+  }
+
+  /**
+   * Plan the split from bloomwinnow's free measurement instead of `countTokens`.
+   *
+   * The arithmetic below is unchanged — the same budget, the same divide — because the
+   * question is the same one: how many tokens will this request actually cost. Only who
+   * measures it has moved.
+   */
+  async planChunksViaBloomwinnow(
+    videoId: string,
+    durationSeconds: number,
+    options: AnalyzeChunkOptions = {},
+  ): Promise<ChunkPlan & { measurement: VideoMeasurement }> {
+    const measurement = await measureVideo({
+      ...this.bloomwinnowSpec(videoId, options),
+      requestId: requestIdFor('measure', videoId, options.fps ?? 'default'),
+    });
+    const measured = measurement.tokens;
+    const estimated = geminiInputTokens(durationSeconds, options.fps ?? null);
+
+    if (measured <= INPUT_TOKEN_BUDGET) {
+      return {
+        chunks: [{ startSeconds: 0, endSeconds: durationSeconds }],
+        measured,
+        estimated,
+        measurement,
+      };
+    }
+    const tokensPerSecond = measured / Math.max(1, durationSeconds);
+    const secondsPerChunk = Math.max(60, Math.floor(INPUT_TOKEN_BUDGET / tokensPerSecond));
+    const chunks: Chunk[] = [];
+    for (let start = 0; start < durationSeconds; start += secondsPerChunk) {
+      chunks.push({
+        startSeconds: start,
+        endSeconds: Math.min(durationSeconds, start + secondsPerChunk),
+      });
+    }
+    logger.info('clipping video to fit the context window', {
+      videoId,
+      measured,
+      estimated,
+      chunks: chunks.length,
+    });
+    return { chunks, measured, estimated, measurement };
+  }
+
+  /**
+   * One chunk through bloomwinnow. **The create is never retried.**
+   *
+   * Returns `{ pending }` rather than waiting when the job outlives the deadline: no Function
+   * can wait out a job the contract allows 45 minutes, so the caller records the id and a
+   * scheduled Function picks it up. Re-entering later is safe and cheap because `requestId`
+   * is deterministic — the same ask is given the first run back rather than starting a second
+   * paid one.
+   */
+  async analyzeChunkViaBloomwinnow(
+    videoId: string,
+    chunkIndex: number,
+    options: AnalyzeChunkOptions,
+    capUsd: number,
+    deadlineMs: number,
+  ): Promise<AnalyzeChunkResult | { pending: string } | { blocked: RefusalKind; detail?: string }> {
+    const spec: VideoSpec = {
+      ...this.bloomwinnowSpec(videoId, options),
+      requestId: requestIdFor('analysis', videoId, chunkIndex, options.fps ?? 'default'),
+      capUsd,
+    };
+
+    const until = Date.now() + deadlineMs;
+    let job = await askVideo(spec, 45);
+    while (!job.finished && job.videoId && Date.now() < until) {
+      job = await readVideoJob(job.videoId, 45);
+    }
+
+    if (job.refusal) {
+      return { blocked: job.refusal.kind, detail: job.refusal.detail };
+    }
+    if (job.status === 'refused') {
+      /**
+       * A plumbing refusal leaves as a `BloomwinnowVideoError` carrying its `reason`, so the
+       * caller can fall back to the direct path. Everything else keeps its existing shape: a
+       * ceiling is `quota` and is retried on a clock, and any other refusal fails the run.
+       *
+       * The reason has to survive as a field rather than as words in a message, because the
+       * caller's test has to be `reason === 'no_key'` and not a substring search.
+       */
+      const plumbing = plumbingReason(job.reason);
+      if (plumbing) {
+        throw new BloomwinnowVideoError(
+          `bloomwinnow refused the ask: ${plumbing}`,
+          undefined,
+          { reason: plumbing },
+        );
+      }
+      throw new GeminiError(
+        `bloomwinnow refused the ask: ${job.reason ?? 'no reason given'}`,
+        isHeldReason(job.reason) ? 'quota' : 'internal',
+      );
+    }
+    if (!job.finished) {
+      if (!job.videoId) throw new GeminiError('bloomwinnow gave no job to poll', 'internal');
+      return { pending: job.videoId };
+    }
+    if (!job.answer) {
+      throw new GeminiError(
+        `the gateway returned no output (${job.error ?? job.status})`,
+        'invalid_output',
+      );
+    }
+
+    // Both ratios, ours first. See `inputTokenRatio` for why theirs cannot replace it.
+    logger.info('analysis chunk through bloomwinnow', {
+      videoId,
+      chunkIndex,
+      costUsd: job.costUsd,
+      overCap: job.overCap,
+      basis: job.measured?.basis,
+      inputTokenRatio: inputTokenRatio(job),
+      gatewayRatio: job.ratio,
+    });
+
+    const validated = AnalysisResult.safeParse(JSON.parse(job.answer));
+    if (!validated.success) {
+      throw new GeminiError(
+        `output did not match the analysis schema: ${validated.error.issues
+          .slice(0, 5)
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ')}`,
+        'invalid_output',
+      );
+    }
+    return {
+      result: validated.data,
+      inputTokens: job.usage?.inputTokens ?? 0,
+      outputTokens: job.usage?.outputTokens ?? 0,
+      totalTokens: job.usage?.totalTokens ?? 0,
     };
   }
 

@@ -20,7 +20,7 @@ from test_eyes_range import (  # noqa: F401 - plumbing is the autouse fixture th
     plumbing,
     request,
 )
-from test_routing import OR_CONN, world
+from test_routing import BLOOM_CONN, OR_CONN, OWNER, given_router, world
 
 from vid2lang_worker import audio_transcript as at
 from vid2lang_worker import eyes_range as er
@@ -35,12 +35,22 @@ CLOUD = SimpleNamespace(cloud=True)
 class TestAConnectionNeedsItsKey:
     def test_a_user_who_connected_on_paper_has_no_router(self) -> None:
         db = world({"connections": {"openrouter": OR_CONN}}, key=False)
-        assert routing.router_for(CLOUD, db, uid="u1", now=NOW) is None
+        assert routing.router_for(CLOUD, db, None, uid="u1", now=NOW) is None
 
     def test_the_same_user_with_a_key_stored_has_one(self) -> None:
         db = world({"connections": {"openrouter": OR_CONN}})
-        got = routing.router_for(CLOUD, db, uid="u1", now=NOW)
-        assert got is not None and got.route == "openrouter"
+        got = routing.router_for(CLOUD, db, None, uid="u1", now=NOW)
+        assert got is not None and got.backends == ("openrouter",)
+
+    def test_the_owner_with_a_connection_and_no_key_keeps_their_seats_only(self) -> None:
+        given, _ = given_router()
+        db = world({**OWNER, "connections": {"openrouter": OR_CONN}}, "owner-uid", key=False)
+        got = routing.router_for(SimpleNamespace(), db, given, uid="owner-uid", now=NOW)
+        assert got is not None and got.backends == ("bloomwinnow",)
+
+    def test_a_bucket_iii_user_without_a_cloud_seat_and_no_key_has_nothing(self) -> None:
+        db = world({"connections": {"openrouter": OR_CONN, "bloomwinnow": BLOOM_CONN}}, key=False)
+        assert routing.router_for(CLOUD, db, None, uid="u1", now=NOW) is None
 
     def test_a_read_that_fails_is_not_taken_for_no_key(self) -> None:
         class Broken:
@@ -64,15 +74,18 @@ class TestEyesFetchesNothingWithoutAGateway:
         er.run(db, {"eyesId": "eyes_abc", "attempt": 1}, h.deps, overview=overview)
         assert db.doc["status"] == "failed"
         failure = db.doc["failure"]
-        assert failure["reason"] == "inference_unavailable"
+        assert failure["reason"] == "seats_unavailable"
         assert "connect OpenRouter first" in failure["message"]
         assert "Nothing was downloaded" in failure["message"]
 
 
 class TestTheTranscriberSaysSoBeforeTheAudio:
     def transcriber(self, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from vid2lang_worker import router_bloomwinnow
+
+        monkeypatch.setattr(router_bloomwinnow, "audio_router", lambda *_a: None)
         return at.transcriber_for(
-            CLOUD, SimpleNamespace(), SimpleNamespace(), "v", 1, route=lambda: None
+            CLOUD, SimpleNamespace(), SimpleNamespace(), "v", 1, route=lambda _g: None
         )
 
     def test_ready_raises_the_failure_in_words(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +130,7 @@ class TestTheTranscriberSaysSoBeforeTheAudio:
         monkeypatch.setattr(at, "build_deps", lambda *a, **k: built.append(1) or object())
         monkeypatch.setattr(media, "probe", lambda _p: {"durationSeconds": 5.0})
         monkeypatch.setattr(at, "transcribe", lambda *_a, **_k: "T")
-        run = at.transcriber_for(None, None, None, "v", 1, route=lambda: None)
+        run = at.transcriber_for(None, None, None, "v", 1)
         assert built == []
         run.ready()  # type: ignore[attr-defined]
         assert run(tmp_path / "a.mp3", None, None) == "T"

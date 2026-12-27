@@ -1,4 +1,10 @@
-"""Gate 2: the translate, range and overview builders ask through the task's own routing."""
+"""Gate 2: the translate, range and overview builders ask through the task's own routing.
+
+`routing.router_for` hands the owner's task the router it was given, untouched (the stage-1
+goldens hold that for every caller). What is proven here is the rest: a router with no seats in
+it asks the paid question directly, its cost goes to the user's ledger and not the owner's pot,
+and a task that is someone else's never reaches the owner's own Gemini key.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +14,7 @@ from typing import Any
 
 import pytest
 from test_cloud_worker import bare_task
-from test_routing import OWNER, world
+from test_routing import OWNER, given_router, world
 
 from vid2lang_worker import router as r
 from vid2lang_worker import routing, tasks
@@ -43,44 +49,58 @@ class Backend:
         raise AssertionError
 
 
-def routed(backend: Backend) -> r.Router:
-    return r.Router(backend)  # type: ignore[arg-type]
+def seatless(backend: Backend) -> r.Router:
+    return r.Router({"openrouter": backend}, route="openrouter")  # type: ignore[dict-item]
 
 
-class TestTranslateThroughTheRouter:
+def with_seats(backend: Backend) -> r.Router:
+    return r.Router({"bloomwinnow": backend})  # type: ignore[dict-item]
+
+
+class TestTranslateWithNoSeats:
     def test_the_one_ask_is_the_paid_one(self) -> None:
         backend = Backend("openrouter", cost=0.01, ledgered=True)
-        done = Translator("", gateway=routed(backend)).translate(LINES, "es")
+        done = Translator("", gateway=seatless(backend)).translate(LINES, "es")
         assert done is not None and len(done.segments) == 2
         assert [a.spend.allow_paid for a in backend.asks] == [True]
 
+    def test_with_seats_the_ask_is_the_seats_only_one_it_always_was(self) -> None:
+        backend = Backend("bloomwinnow")
+        Translator("", gateway=with_seats(backend)).translate(LINES, "es")
+        assert [a.spend.allow_paid for a in backend.asks] == [False]
+
     def test_what_it_billed_is_on_the_translation_and_so_is_what_the_ledger_holds(self) -> None:
-        done = Translator("", gateway=routed(Backend("openrouter", 0.012, True))).translate(
+        done = Translator("", gateway=seatless(Backend("openrouter", 0.012, True))).translate(
             LINES, "es")
         assert done is not None
         assert done.cost_usd == pytest.approx(0.012) and done.ledgered_usd == pytest.approx(0.012)
 
     def test_an_unledgered_bill_is_cost_without_a_ledgered_part(self) -> None:
-        done = Translator("", gateway=routed(Backend("openrouter", 0.02, False))).translate(
+        done = Translator("", gateway=seatless(Backend("openrouter", 0.02, False))).translate(
             LINES, "es")
         assert done is not None and done.cost_usd == pytest.approx(0.02)
         assert done.ledgered_usd == 0.0
 
     def test_a_bad_answer_that_was_billed_is_still_counted(self) -> None:
         backend = Backend("openrouter", 0.01, True, reply="not json")
-        done = Translator("", gateway=routed(backend)).translate(LINES, "es")
+        done = Translator("", gateway=seatless(backend)).translate(LINES, "es")
         assert done is not None and len(backend.asks) == 2, "one re-ask, then a gap"
         assert done.cost_usd == pytest.approx(0.02) and done.ledgered_usd == pytest.approx(0.02)
 
     def test_a_declined_ask_says_it_was_their_connection_not_the_owners_capacity(self) -> None:
-        done = Translator("", gateway=routed(Backend("openrouter", declined="month_cap"))
+        done = Translator("", gateway=seatless(Backend("openrouter", declined="month_cap"))
                           ).translate(LINES, "es")
         assert done is not None and done.deferred
         assert "OpenRouter connection" in (done.note or "") and "owner" not in done.note
         assert done.cost_usd == 0.0
 
+    def test_the_seats_note_is_unchanged(self) -> None:
+        done = Translator("", gateway=with_seats(Backend("bloomwinnow", declined="out"))
+                          ).translate(LINES, "es")
+        assert done is not None and "owner's inference capacity is out" in (done.note or "")
+
     def test_a_second_translation_does_not_inherit_the_first_ones_bill(self) -> None:
-        translator = Translator("", gateway=routed(Backend("openrouter", 0.01, True)))
+        translator = Translator("", gateway=seatless(Backend("openrouter", 0.01, True)))
         translator.translate(LINES, "es")
         again = translator.translate(LINES, "es")
         assert again is not None and again.cost_usd == pytest.approx(0.01)
@@ -100,7 +120,7 @@ class TestTheTranslationRecord:
             def set(self, data: dict[str, Any]) -> None:
                 docs.append(data)
 
-        translation = Translator("", gateway=routed(Backend("openrouter", **billing))
+        translation = Translator("", gateway=seatless(Backend("openrouter", **billing))
                                  ).translate(LINES, "es")
         tasks._record_translation_spend("v", Node(), translation)
         return docs[0]["usage"]
@@ -131,9 +151,10 @@ class TestWhoseGeminiKeyIsThis:
 
         assert not routing.is_owners_task(Broken(), "owner-uid")
 
-    def attach(self, monkeypatch: pytest.MonkeyPatch, gateway: Any, owner: bool) -> list[Any]:
+    def attach(self, monkeypatch: pytest.MonkeyPatch, routed: Any, owner: bool) -> list[Any]:
         built: list[Any] = []
-        monkeypatch.setattr(tasks, "_routed", lambda *_a: gateway)
+        monkeypatch.setattr(tasks.router_bloomwinnow, "text_router", lambda *_a: None)
+        monkeypatch.setattr(tasks, "_routed", lambda *_a: routed)
         monkeypatch.setattr(tasks.routing, "is_owners_task", lambda *_a: owner)
         monkeypatch.setattr(
             tasks, "Translator",
@@ -159,7 +180,7 @@ class TestWhoseGeminiKeyIsThis:
     def test_a_routed_task_is_translated_through_its_router(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        mine = routed(Backend("openrouter"))
+        mine = seatless(Backend("openrouter"))
         built = self.attach(monkeypatch, mine, owner=False)
         assert built[0][1]["gateway"] is mine
 
@@ -183,26 +204,66 @@ class TestTheRangeBuildersAreRouted:
             overview=k.get("overview", False), uid=k.get("uid")))
         asked: list[Any] = []
 
-        def router_for(config: Any, db: Any, **kw: Any) -> str:
-            asked.append(kw)
+        def router_for(config: Any, db: Any, given: Any, **kw: Any) -> str:
+            asked.append((given, kw))
             return "routed"
 
         monkeypatch.setattr(tasks.routing, "router_for", router_for)
         getattr(tasks, handler)(bare_task(runner="cloud"), SimpleNamespace(), None)
         assert seen["overview"] is overview
         assert seen["uid"] == "u1", "the task's user is who the attempt is billed to"
-        assert seen["route"]() == "routed"
-        assert asked[0]["uid"] == "u1"
+        assert seen["route"]("given") == "routed"
+        assert asked[0][0] == "given" and asked[0][1]["uid"] == "u1"
 
-    def test_the_builder_uses_what_the_route_returns(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from vid2lang_worker import eyes_range
+    def test_the_builder_gives_the_owner_the_router_it_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from vid2lang_worker import eyes_range, router_bloomwinnow
 
+        built, _ = given_router()
+        monkeypatch.setattr(router_bloomwinnow, "video_router", lambda *_a: built)
         monkeypatch.setattr("vid2lang_worker.render.load_prompts", lambda: {})
         monkeypatch.setattr("vid2lang_worker.render.load_schema", lambda _n: {})
         monkeypatch.setattr("vid2lang_worker.storage.storage_for", lambda _c: object())
-        mine = routed(Backend("openrouter"))
-        deps = eyes_range.build_deps(SimpleNamespace(), None, route=lambda: mine)
-        assert deps.gateway is mine
+        db = world(OWNER, "owner-uid")
+        # No uid on the task: the owner's, and the identity is the golden's whole claim.
+        task = bare_task(runner=None)
+        task.uid = None
+        route = tasks._router_of(SimpleNamespace(cloud=False), db, task)
+        assert eyes_range.build_deps(SimpleNamespace(), db, route=route).gateway is built
+
+    def test_the_builder_uses_what_the_route_returns(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from vid2lang_worker import eyes_range, router_bloomwinnow
+
+        monkeypatch.setattr(router_bloomwinnow, "video_router", lambda *_a: None)
+        monkeypatch.setattr("vid2lang_worker.render.load_prompts", lambda: {})
+        monkeypatch.setattr("vid2lang_worker.render.load_schema", lambda _n: {})
+        monkeypatch.setattr("vid2lang_worker.storage.storage_for", lambda _c: object())
+        mine = seatless(Backend("openrouter"))
+        deps = eyes_range.build_deps(SimpleNamespace(), None, route=lambda given: mine)
+        assert deps.gateway is mine, "a user with no seats here still gets their own router"
+
+
+class TestSeatsInTheRangeDeps:
+    def deps(self, monkeypatch: pytest.MonkeyPatch, router: Any) -> Any:
+        from vid2lang_worker import eyes_range, router_bloomwinnow
+
+        monkeypatch.setattr(router_bloomwinnow, "video_router", lambda *_a: router)
+        monkeypatch.setattr("vid2lang_worker.render.load_prompts", lambda: {})
+        monkeypatch.setattr("vid2lang_worker.render.load_schema", lambda _n: {})
+        monkeypatch.setattr("vid2lang_worker.storage.storage_for", lambda _c: object())
+        monkeypatch.setattr(eyes_range.bv, "video_sub_enabled", lambda _db: True)
+        return eyes_range.build_deps(SimpleNamespace(), None)
+
+    def test_with_a_seat_router_the_owners_switch_decides(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self.deps(monkeypatch, with_seats(Backend("bloomwinnow"))).seats_enabled() is True
+
+    def test_a_router_with_no_seat_never_plans_one_whatever_the_switch_says(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self.deps(monkeypatch, seatless(Backend("openrouter"))).seats_enabled() is False
 
 
 class TestCoarseTimesAreRecorded:

@@ -230,6 +230,8 @@ export function useReports(max = REPORT_PAGE_SIZE): Loadable<ReportList> {
     const all = collection(db, COLLECTIONS.reports);
     const q = query(all, orderBy('generatedAt', 'desc'), limit(max));
 
+    // One aggregate read, not a second subscription: the true count changes rarely and
+    // costs one document read rather than the collection.
     let total: number | null = null;
     void getCountFromServer(all)
       .then((snapshot) => {
@@ -248,6 +250,10 @@ export function useReports(max = REPORT_PAGE_SIZE): Loadable<ReportList> {
       (snapshot) => {
         const reports = withIds<ReportDoc>(snapshot);
         /**
+         * When the subscription came back under the limit, it *is* the whole collection, and
+         * it is live — so it outranks the aggregate, which was read once at mount and does
+         * not change again.
+         *
          * That used to be harmless because nothing removed reports. Delete makes it wrong in
          * the direction this page has already been burned by: after deleting two of five,
          * the count read "3 of 3 loaded, 5 in the archive" and invited somebody to go looking

@@ -17,10 +17,6 @@ export function newTask(
   jobId: string,
   runId: string | null,
   now: Timestamp,
-  /**
-   * Whose task this is and where it runs (`placement.ts`). Left out for the owner, so his
-   * documents stay byte-identical: the keys are added only when there is something to say.
-   */
   placement: Placement = {},
 ): TaskDoc<Timestamp> & Placement {
   return {
@@ -80,6 +76,40 @@ export async function queueFileAnalysis(
  * not a flag on the task, because a crashed worker's task is released back to `pending` and
  * must still be findable.
  */
+/**
+ * Queue the single subscription-seat re-ask for a content-blocked video.
+ *
+ * **The guard is deliberately wider than the two above.** They exclude only in-flight tasks,
+ * because a crashed worker's task returns to `pending` and must stay findable, and because a
+ * genuine retry of the same run is wanted. This one must happen *once ever* for a video: the
+ * paid filter reads subject matter, which does not change, and neither does a seat's view of
+ * it, so a second re-ask is a second download and upload of the same bytes for the same
+ * answer. So the query is keyed on `videoId` and matches **every** status, `done` and
+ * `failed` included.
+ *
+ * Keyed on the video and not the run for the same reason the block record lives on the video:
+ * a channel sweep, a dedupe pass or a re-submitted URL all create fresh runs that know
+ * nothing of a block recorded weeks ago.
+ */
+export async function queueWebReask(
+  videoId: string,
+  runId: string,
+  jobId: string | null,
+): Promise<string | null> {
+  const tasks = db.collection(COLLECTIONS.tasks);
+
+  const existing = await tasks
+    .where('videoId', '==', videoId)
+    .where('type', '==', 'gemini_web_reask')
+    .limit(1)
+    .get();
+  if (!existing.empty) return null;
+
+  const ref = tasks.doc();
+  await ref.set(newTask(ref.id, 'gemini_web_reask', videoId, jobId ?? '', runId, Timestamp.now(), await placementForRun(videoId, runId, jobId)));
+  return ref.id;
+}
+
 export async function queueAgenticEyes(
   videoId: string,
   runId: string,

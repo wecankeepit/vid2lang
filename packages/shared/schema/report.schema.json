@@ -78,7 +78,7 @@
             "whisper_tiny",
             "gemini_nonverbatim",
             "none_no_speech",
-            "audio_transcript"
+            "bloomwinnow_audio"
           ]
         },
         "generated_at": {
@@ -324,6 +324,98 @@
       ],
       "additionalProperties": false
     },
+    "eyes_made_from": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seat": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "searched": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "surface": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "way": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saw": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fps": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transcriptLines": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelSurface": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredFree": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      }
+    },
     "eyes_partial": {
       "type": "object",
       "properties": {
@@ -372,6 +464,94 @@
       ],
       "additionalProperties": false
     },
+    "analysis_parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seat": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "searched": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "surface": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startSeconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "endSeconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "way": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fps": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelSurface": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "answeredFree": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "whyPaid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "transcript": {
       "type": "object",
       "properties": {
@@ -387,7 +567,7 @@
             "whisper_tiny",
             "gemini_nonverbatim",
             "none_no_speech",
-            "audio_transcript"
+            "bloomwinnow_audio"
           ]
         },
         "language": {
@@ -787,7 +967,19 @@
                           "null"
                         ]
                       },
+                      "seat": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "model": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "mode": {
                         "type": [
                           "string",
                           "null"
@@ -828,6 +1020,33 @@
                       },
                       "wallSeconds": {
                         "type": "number"
+                      },
+                      "passedOver": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "site": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "channel": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "why": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
                       },
                       "paidLeg": {
                         "type": [

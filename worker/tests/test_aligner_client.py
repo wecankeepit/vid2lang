@@ -295,7 +295,10 @@ def test_a_run_call_with_no_execution_name_is_an_error_not_a_silent_none() -> No
 
 
 def test_an_http_error_carries_its_body() -> None:
-    """The 300-character truncation on the gateway client cut a diagnostic mid-word and nearly"""
+    """The 300-character truncation on the gateway client cut a diagnostic mid-word and nearly
+
+    had me blaming bloomwinnow for it. Enough of the body to read the reason.
+    """
     session = _Session(post=_Response({"error": {"message": "permission denied on j"}}, status=403))
     with pytest.raises(RuntimeError, match="permission denied on j"):
         ac.CloudRunApi(session).start_execution("projects/p/locations/r/jobs/j", {})

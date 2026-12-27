@@ -29,6 +29,7 @@ service cloud.firestore {
         && request.resource.data.allowlisted == resource.data.allowlisted
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['settings', 'displayName', 'lastSeenAt'])
+        && inferenceRouteIsKnown(request.resource.data)
         && spendCapIsSane(request.resource.data)
         && (resource.data.get('owner', false) == true
             || ownerOnlySettingsUnchanged(request.resource.data, resource.data));
@@ -65,6 +66,17 @@ service cloud.firestore {
         && a.get('whisperConcurrency', null) == b.get('whisperConcurrency', null)
         && a.get('reportLanguage', null) == b.get('reportLanguage', null)
         && a.get('monthlySpendCapUsd', null) == b.get('monthlySpendCapUsd', null);
+    }
+
+    // Where AI goes for a user connected to both bloomwinnow and OpenRouter. `settings` is
+    // client-writable, so the one field in it that changes who gets billed has its values
+    // pinned here: absent, `auto` or `openrouter`, and nothing else. A rule that checked only
+    // the key's presence would let a client store any string and have the router read it.
+    function inferenceRouteIsKnown(data) {
+      return !('settings' in data)
+        || !(data.settings is map)
+        || !('inferenceRoute' in data.settings)
+        || data.settings.inferenceRoute in ['auto', 'openrouter'];
     }
 
     /**

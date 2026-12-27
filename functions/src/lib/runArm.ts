@@ -11,8 +11,11 @@ import {
   mergeChunks,
   parseTimestamp,
   transcriptFingerprint,
+  WORKER_STALE_AFTER_SECONDS,
   type AnalyzedChunk,
+  type GatewayRoute,
   type ProcessingNote,
+  type ReportRoute,
   type RunDoc,
   type RunFailureKind,
   type RunStage,
@@ -29,6 +32,14 @@ import {
 } from './contentBlock.js';
 import { ownerSettings } from './owner.js';
 import { budgetVerdict } from './budget.js';
+import {
+  MAX_CAP_USD,
+  gatewayFallbackReason,
+  scrubGatewayIds,
+  videoAsksEnabled,
+  type GatewayFallbackReason,
+  type VideoMeasurement,
+} from './bloomwinnowVideo.js';
 import { ensureVideoTranslations } from './translateText.js';
 import {
   GeminiArm,
@@ -36,10 +47,12 @@ import {
   MODEL,
   classify,
   contentBlockReason,
+  type ChunkPlan,
 } from './gemini.js';
 import { buildAndStoreReport } from './report.js';
 import { storageWriter } from './storage.js';
-import { queueAgenticEyes, queueFileAnalysis } from './tasks.js';
+import { queueAgenticEyes, queueFileAnalysis, queueWebReask } from './tasks.js';
+import { workerLiveness } from './captions.js';
 
 /**
  * Executing one Arm A run.
@@ -62,12 +75,56 @@ export const MOTION_WAIT_LIMIT_MS = 20 * 60 * 1000;
 export const MOTION_RETRY_MS = 60 * 1000;
 
 /**
+ * How long a run waits for a worker to claim its analysis task before paying instead.
+ *
+ * **Not derived from how long an A-prime run takes.** I measured those first, as asked: 9 real
+ * billed `gemini/file` runs, 10-24 s. That basis is wrong twice over — those runs predate both
+ * the download and the gateway, and the figure the grace actually needs is not "how long does
+ * the work take" but "how long until we can be sure no worker will take it".
+ *
+ * A live worker claims within one poll (5 s). A dead one is already visible: `workerLiveness`
+ * reports offline after `WORKER_STALE_AFTER_SECONDS` (240 s), and the route is only chosen
+ * when it reports online. So the gap this covers is the narrow one where the worker dies
+ * *after* that check and before claiming — bounded by the staleness window, plus a sweep
+ * interval of margin because the sweep is what re-examines it.
+ *
+ * A short grace is safe here only because of the in-flight guard in `runGeminiFor` (see
+ * `workerTaskInFlight`): a task already claimed or running is never overtaken, however long it
+ * takes. Without that guard no grace would be safe, since the work legitimately runs for
+ * minutes -- the two content-block re-asks took 586 s on a seat. Changing one means reading
+ * the other.
+ */
+export const WORKER_WAIT_LIMIT_MS = WORKER_STALE_AFTER_SECONDS * 1000 + 15 * 60 * 1000;
+
+/** How soon a run waiting on a worker is reconsidered. One poll, plus slack. */
+export const WORKER_RETRY_MS = 30 * 1000;
+
+/**
+ * What a subscription seat takes in one go, in seconds.
+ *
+ * Mirrors `WEB_MAX_SECONDS` in the worker's `bloomwinnow_video.py`, read from §15.20's
+ * catalog figures. **Duration only here**; the worker checks the bytes too, once it has the
+ * file and can. A number here that drifts high costs a download and a seat refusal, then the
+ * paid path — visible in `reportRouteWhy`, not silent.
+ */
+export const SEAT_MAX_SECONDS = 3600;
+
+/**
  * What the frame-rate decision was, on the report, with the numbers behind it.
  *
  * A report that quietly used a fifth of the frames and did not say so would be impossible to
  * argue with later — "did the model miss that slide, or did it never see it?" is exactly the
  * question this line exists to answer.
  */
+/**
+ * How long a chunk may be waited for in-band before the run is parked.
+ *
+ * Short of the function's own 540 s so the parking happens here rather than the platform
+ * killing the invocation mid-analysis. Most videos finish inside it; the contract allows a
+ * job 45 minutes, which no Function can wait out, which is what the parking is for.
+ */
+const GATEWAY_CHUNK_DEADLINE_MS = 420_000;
+
 function motionNote(video: VideoDoc<Timestamp>): ProcessingNote[] {
   const motion = video.motion;
   if (!motion) {
@@ -232,6 +289,60 @@ export async function runGeminiFor(
     logger.warn('motion never arrived; analysing as ordinary video', { ...ref, waitedMs });
   }
 
+  if (kind === 'gemini' && run.reportRoute !== 'functions-url') {
+    const decision = await chooseReportRoute(run as RunDoc<Timestamp>);
+
+    if (decision.route === 'worker-file') {
+      const inFlight = await workerTaskInFlight(ref.runId);
+      if (inFlight) {
+        await updateRun(ref, {
+          stage: 'deferred' satisfies RunStage,
+          retryAfter: Timestamp.fromMillis(Date.now() + WORKER_RETRY_MS),
+          error: `the worker is analysing this video (task ${inFlight})`,
+          failureKind: null,
+        });
+        logger.info('worker already has this run; not paying alongside it', {
+          ...ref,
+          task: inFlight,
+        });
+        return;
+      }
+
+      const since = (run as RunDoc<Timestamp>).workerWaitSince?.toMillis() ?? null;
+      const waitedMs = since === null ? 0 : Date.now() - since;
+
+      if (since === null || waitedMs < WORKER_WAIT_LIMIT_MS) {
+        const taskId = await queueFileAnalysis(ref.videoId, ref.runId, run.jobId);
+        await updateRun(ref, {
+          stage: 'deferred' satisfies RunStage,
+          retryAfter: Timestamp.fromMillis(Date.now() + WORKER_RETRY_MS),
+          workerWaitSince: Timestamp.fromMillis(since ?? Date.now()),
+          reportRoute: 'worker-file' satisfies ReportRoute,
+          reportRouteWhy: null,
+          fileTaskId: taskId,
+          error: 'offered to a subscription seat on the worker',
+          failureKind: null,
+        });
+        logger.info('routed to the worker', { ...ref, taskId, waitedMs });
+        return;
+      }
+
+      //: Past the grace with nothing in flight. The report still has to be made, so it takes
+      //: today's path and says so -- the owner accepted the dependence, not a missing report.
+      logger.warn('no worker claimed this run in time; paying instead', { ...ref, waitedMs });
+      await updateRun(ref, {
+        reportRoute: 'functions-url' satisfies ReportRoute,
+        reportRouteWhy: 'no worker claimed the task within the grace',
+        workerWaitSince: null,
+      });
+    } else {
+      await updateRun(ref, {
+        reportRoute: 'functions-url' satisfies ReportRoute,
+        reportRouteWhy: decision.why,
+      });
+    }
+  }
+
   /**
    * The cap is checked after claiming and before spending anything. Doing it here rather
    * than at job creation is deliberate: a twenty-video job is priced once at submit, then
@@ -315,7 +426,84 @@ export async function runGeminiFor(
   }
 
   try {
-    const plan = await arm.planChunks(ref.videoId, video.durationSeconds, { fps });
+    /**
+     * Phase 16: measure and analyse through bloomwinnow when the video switch is on.
+     *
+     * The arithmetic and the chunk budget are unchanged — only who measures has moved, from
+     * `countTokens` to the gateway's free `measure:true`, which is built from the same spec
+     * as the ask that follows it.
+     */
+    let viaGateway = await videoAsksEnabled();
+    let plan: (ChunkPlan & { measurement?: VideoMeasurement }) | undefined;
+    if (viaGateway) {
+      try {
+        plan = await arm.planChunksViaBloomwinnow(ref.videoId, video.durationSeconds, { fps });
+      } catch (error) {
+        /**
+         * The gateway could not pay Google, so this run pays Google itself.
+         *
+         * Cost-neutral by construction: §15.20 bills a video ask to the calling account's own
+         * Google key, which is vid2lang's, under the same $25 cap the gate above already
+         * applied. The fallback spends what the gateway would have spent, without the gateway.
+         * Nothing was spent on the refusal — a refusal sends nothing to Google.
+         *
+         * Narrow on purpose. `gatewayFallbackReason` reads `code` and `status` only, so a 400
+         * about the video, a content block, a ceiling and a 503 all still behave as they did.
+         */
+        const reason = gatewayFallbackReason(error);
+        if (!reason) throw error;
+        await noteGatewayFallback(ref, reason, error);
+        viaGateway = false;
+      }
+    }
+    plan ??= await arm.planChunks(ref.videoId, video.durationSeconds, { fps });
+
+    /**
+     * A second gate, on the higher of the two estimates, before anything is paid for.
+     *
+     * The first gate above runs on our own duration-and-rate figure, before the measurement
+     * exists. This one runs on the measurement, and takes whichever is higher: ours has been
+     * wrong in both directions, and the gateway's carries a worst-case output allowance ours
+     * does not. The higher of two estimates is the only one that cannot under-gate.
+     */
+    let chunkCapUsd = 0;
+    const measurement = plan.measurement;
+    if (measurement) {
+      const theirs = measurement.estimatedCostUsd * plan.chunks.length;
+      const ours =
+        estimateGeminiUsd(video.durationSeconds, new Date(), fps) + eyesHalf;
+      const gate = await budgetVerdict('gemini', Math.max(theirs, ours), {
+        excludeRunId: ref.runId,
+      });
+      logger.info('bloomwinnow measurement', {
+        ...ref,
+        tokens: measurement.tokens,
+        basis: measurement.basis,
+        theirs,
+        ours,
+      });
+      if (!gate.allowed) {
+        await updateRun(ref, {
+          stage: 'paused' satisfies RunStage,
+          finishedAt: null,
+          error: gate.reason,
+          budget: {
+            spentUsd: gate.spentUsd,
+            capUsd: gate.capUsd,
+            wouldAddUsd: gate.wouldAddUsd,
+            unreadable: gate.unknown === true,
+          },
+        });
+        logger.warn('arm A paused on the measured estimate', { ...ref, theirs, ours });
+        return;
+      }
+      // A ceiling we accept per chunk, not a prediction: twice the measured estimate, held
+      // under the contract's own $15, and floored so a very short clip still has room.
+      chunkCapUsd = Math.min(
+        MAX_CAP_USD,
+        Math.max(0.5, measurement.estimatedCostUsd * 2),
+      );
+    }
 
     // Event-driven functions are capped at 540 s. One chunk is fine; several in series may
     // not be, and a timeout leaves the run stuck at `analyzing` rather than reporting
@@ -349,8 +537,62 @@ export async function runGeminiFor(
           : {}),
         fps,
       };
-      const outcome = await arm.analyzeChunk(ref.videoId, chunkOptions);
+      let outcome: Awaited<ReturnType<typeof arm.analyzeChunkViaBloomwinnow>> | undefined;
+      if (viaGateway) {
+        try {
+          outcome = await arm.analyzeChunkViaBloomwinnow(
+            ref.videoId,
+            index,
+            chunkOptions,
+            chunkCapUsd,
+            GATEWAY_CHUNK_DEADLINE_MS,
+          );
+        } catch (error) {
+          // The key can lapse between the measure and a chunk, or between two chunks, so the
+          // same fallback is here and not only above. Mixing is safe: the chunks are already
+          // decided, and the results merge whichever path produced them.
+          const reason = gatewayFallbackReason(error);
+          if (!reason) throw error;
+          await noteGatewayFallback(ref, reason, error);
+          viaGateway = false;
+        }
+      }
+      outcome ??= await arm.analyzeChunk(ref.videoId, chunkOptions);
 
+      if ('blocked' in outcome) {
+        // The gateway's typed refusal, carried into Phase 13's own path by the words
+        // `contentBlockReason` already reads.
+        throw new GeminiError(
+          `bloomwinnow refused: ${outcome.blocked}${outcome.detail ? ` — ${outcome.detail}` : ''}`,
+          'content_blocked',
+        );
+      }
+      if ('pending' in outcome) {
+        /**
+         * The job outlived what a Function may wait, so the run is parked for the sweeper.
+         *
+         * `retryDeferredRuns` already reconsiders `deferred` runs on a clock and re-enters
+         * this function, so there is no second scheduled function to write: re-entering is
+         * safe and cheap because every `requestId` here is deterministic, which means the
+         * creates are given the first run back rather than starting a second paid one.
+         *
+         * `retryAfter` is five minutes out, past the contract's two-minute window in which a
+         * request still starting with the same id answers 409.
+         */
+        await updateRun(ref, {
+          stage: 'deferred' satisfies RunStage,
+          retryAfter: Timestamp.fromMillis(Date.now() + 5 * 60 * 1000),
+          finishedAt: null,
+          error: null,
+          bloomwinnow: { pendingVideoId: outcome.pending, chunkIndex: index },
+        });
+        logger.info('analysis job still running; parked for the sweeper', {
+          ...ref,
+          videoId: outcome.pending,
+          chunkIndex: index,
+        });
+        return;
+      }
       analyzed.push({
         offsetSeconds: chunk.startSeconds,
         endSeconds: chunk.endSeconds,
@@ -364,7 +606,17 @@ export async function runGeminiFor(
 
     const analysis = mergeChunks(analyzed);
 
-    /** Title and description in the reader's language, cached on the video. */
+    /**
+     * Title and description in the reader's language, cached on the video.
+     *
+     * **After the analysis, deliberately.** On Gemini these are two short calls that cost a
+     * fraction of a cent once per foreign video; through bloomwinnow they may take minutes
+     * each, and a 540-second function that spent its first minutes here could time out before
+     * analysing anything — trading the thing the run exists for against a translated title.
+     * Running it here means the analysis is already done and recorded, the step carries its
+     * own budget, and anything it skips fills in on the next render from the cache on the
+     * video document.
+     */
     Object.assign(
       video,
       await ensureVideoTranslations(apiKey, ref.videoId, video, reportLanguage),
@@ -500,6 +752,44 @@ async function finishRun(
  * in this file and there is no way to provoke it from outside without a real refusal from
  * Gemini.
  */
+/**
+ * Record that this run left the gateway, in Firestore and in the log.
+ *
+ * Two readers, two needs. The log gets the gateway's own words, account id and all, because
+ * that is where a diagnosis is made. The run document gets the scrubbed sentence and the
+ * reason code, because that is what a person sees and what makes a lapsed key share visible
+ * without anybody thinking to read Cloud Logging — a fallback nobody can see is a feature that
+ * is on, doing nothing, and saying nothing.
+ */
+async function noteGatewayFallback(
+  ref: RunRef,
+  reason: GatewayFallbackReason,
+  error: unknown,
+): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  logger.warn('bloomwinnow could not pay Google; falling back to the direct path', {
+    ...ref,
+    reason,
+    from: 'bloomwinnow-api',
+    to: 'gemini-direct',
+    message: message.slice(0, 300),
+  });
+  /**
+   * `error` is deliberately not touched. A fallback is not a failure of the run: this one goes
+   * on to succeed and write `error: null`, and a message parked there in the meantime would
+   * show a completed report as having errored. The record of the fallback is `gatewayFallback`
+   * itself, whose presence is the whole signal; the words live in the log.
+   */
+  await updateRun(ref, {
+    gatewayFallback: {
+      reason,
+      from: 'bloomwinnow-api' satisfies GatewayRoute,
+      to: 'gemini-direct' satisfies GatewayRoute,
+      at: Timestamp.now(),
+    },
+  });
+}
+
 export async function failRun(ref: RunRef, run: RunDoc, error: GeminiError): Promise<void> {
   /**
    * Quota is not failure. The free tier's daily YouTube allowance and its per-minute limits
@@ -541,7 +831,9 @@ export async function failRun(ref: RunRef, run: RunDoc, error: GeminiError): Pro
   await updateRun(ref, {
     stage,
     finishedAt: parked ? null : Timestamp.now(),
-    error: error.message.slice(0, 2000),
+    // The log above keeps the gateway's own words; Firestore and the UI get them without
+    // bloomwinnow's internal account id, which means nothing to a reader of ours.
+    error: scrubGatewayIds(error.message).slice(0, 2000),
     failureKind: error.kind satisfies RunFailureKind,
     ...(deferred
       ? {
@@ -603,6 +895,11 @@ async function failContentBlocked(
 
   await recordVideoBlock(ref.videoId, reason, { settled: lastChance });
 
+  let reaskTaskId: string | null = null;
+  if (lastChance) {
+    reaskTaskId = await queueWebReask(ref.videoId, ref.runId, run.jobId);
+  }
+
   /**
    * Rolled up either way, unlike the other parked stages.
    *
@@ -621,6 +918,7 @@ async function failContentBlocked(
     settled: lastChance,
     reportRendered: fallback.reportRendered,
     detail: fallback.detail,
+    reaskTaskId,
     message: error.message.slice(0, 500),
   });
 }
@@ -645,6 +943,94 @@ async function settingsOfOwner(): Promise<UserSettings | undefined> {
  * run that parks silently and waits for someone to notice, and the task costs nothing until
  * a worker claims it.
  */
+/**
+ * Whether the owner's switches put video on subscriptions.
+ *
+ * **This file may read `videoSub`, and `gatewayFallback.test.ts` says so explicitly.** It
+ * used to be fenced out of all four routing files, for a stated reason: a reader "would be
+ * dead code at best, and at worst would put a channel list on a path that has no file to
+ * send". the owner's 2026-12-16 decision changed that premise — "with `videoSub` off nothing
+ * changes from today" cannot be honoured without reading it here. The half of the fence that
+ * still holds is asserted in that test: **no Functions source names a channel.** Choosing
+ * where the work goes is this file's business; choosing how to ask is the worker's.
+ *
+ * Both switches, as the worker requires: `videoSub` alone means nothing, it only picks
+ * between seats and the paid API once `video` is on. `=== true`, never truthiness — an absent
+ * field is not `false`, and reading it as such is the bug this project has hit before.
+ */
+async function videoOnSubscriptions(): Promise<boolean> {
+  try {
+    const snap = await db.collection('config').doc('bloomwinnow').get();
+    const data = snap.data() ?? {};
+    return data.video === true && data.videoSub === true;
+  } catch (error) {
+    //: Unreadable is not "on". The paid path still makes the report.
+    logger.warn('could not read the bloomwinnow switches; staying on the paid path', {
+      error: String(error),
+    });
+    return false;
+  }
+}
+
+/** The one place the route is decided, so there is one list of reasons. */
+async function chooseReportRoute(
+  run: RunDoc<Timestamp>,
+): Promise<{ route: ReportRoute; why: string | null }> {
+  if (run.reportRoute === 'worker-file') return { route: 'worker-file', why: null };
+
+  if (!(await videoOnSubscriptions())) {
+    return { route: 'functions-url', why: 'subscriptions are switched off' };
+  }
+
+  /**
+   * **A video over an hour is walked window by window on the worker**, as of 2026-12-16.
+   *
+   * It used to be refused here: A-prime asked about a whole video in one ask, so anything a
+   * seat would not take whole was downloaded, refused on size or duration, and then asked of
+   * the paid API as one windowless ask — worse than today's chunks. 24 of 240 videos are over
+   * an hour, and they were the ones that could never be free.
+   *
+   * Nothing is checked here any more, and that is deliberate: **every reason to decline the
+   * route needs the file.** The span depends on the bitrate, and so does whether the seats
+   * save anything at all once egress is counted — the gateway reads our copy out of the
+   * bucket, which above about 5 Mbps on three hours costs more than the Gemini call it
+   * avoids. The worker runs that guard after the download, where the download is still free
+   * ingress and nothing has been spent, and writes the bitrate into `reportRouteWhy` when it
+   * declines. A duration test here would only guess at it.
+   *
+   * What the worker cannot do is pay for a long video in one ask, and it does not try: a
+   * plan it cannot finish fails the run, which comes back through here as `worker-file` is
+   * dropped and Arm A chunks it at today's price.
+   */
+
+  const workers = await db.collection('workers').get();
+  const live = workerLiveness(
+    workers.docs.map((d) => (d.data().lastSeenAt as Timestamp | undefined)?.toDate() ?? null),
+  );
+  if (!live.online) {
+    return { route: 'functions-url', why: 'no worker was alive to take it' };
+  }
+
+  return { route: 'worker-file', why: null };
+}
+
+/**
+ * The id of this run's analysis task if a worker still has it, else null.
+ *
+ * `pending` counts as in flight: a task waiting in the queue is one a live worker is about to
+ * claim, and overtaking it is the double run this exists to prevent.
+ */
+async function workerTaskInFlight(runId: string): Promise<string | null> {
+  const found = await db
+    .collection(COLLECTIONS.tasks)
+    .where('runId', '==', runId)
+    .where('type', '==', 'gemini_file_analyze')
+    .where('status', 'in', ['pending', 'claimed', 'running'])
+    .limit(1)
+    .get();
+  return found.empty ? null : found.docs[0]!.id;
+}
+
 async function autoFilePathEnabled(): Promise<boolean> {
   try {
     const settings = await ownerSettings();

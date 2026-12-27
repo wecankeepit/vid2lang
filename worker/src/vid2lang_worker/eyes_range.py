@@ -5,6 +5,12 @@ on-screen text, and sound where the route that answered can be credited with hea
 a report: there is no run document, no job, and the document it writes is
 `eyesRequests/{eyesId}`, which Functions created and which the worker only ever updates.
 
+**Everything here is per sub-window.** The span is cut into units, each a keyframe-aligned clip
+we cut ourselves and describe from its own start; movers keep one id across units (the known
+ones go into the next unit's prompt); the units are joined into one answer in absolute time. A
+seat is asked a unit of `SEAT_UNIT_SECONDS`; a paid ask only a unit of `PAID_UNIT_SECONDS`,
+because a paid answer that outgrows `max_output_tokens` is truncated, unusable, and billed.
+
 The rules the stored document keeps, each of which has a test:
 
 * **Every write is fenced.** It is conditional on the document's `attempt` still being the
@@ -35,9 +41,10 @@ from typing import Any
 
 from google.cloud import firestore
 
-from . import budget, eyes_v1
+from . import bloomwinnow_video as bv
+from . import budget, eyes_v1, router_bloomwinnow
 from . import router as r
-from .eyes import EyesError
+from .eyes import MODEL, EyesError, EyesOverCapStopped, _usage_of
 from .log import get
 
 log = get("eyes_range")
@@ -45,8 +52,9 @@ log = get("eyes_range")
 EYES_REQUESTS = "eyesRequests"
 EYES_SPEND = "eyesSpend"
 
-#: `timed_out` is retryable.
-UNIT_DEADLINE_SECONDS = r.POLL_DEADLINE_SECONDS
+#: How long one unit may take, ask and answer: bloomwinnow's own job limit is 45 minutes and a
+#: seat window of 30 s was measured at 4-5 minutes. `timed_out` is retryable.
+UNIT_DEADLINE_SECONDS = bv.POLL_DEADLINE_SECONDS
 
 def _v1_pricing() -> dict[str, float]:
     """The paid range's price, from the one place it is defined (`EYES_V1` in pricing.ts)."""
@@ -91,7 +99,10 @@ def v1_cap_usd(span_seconds: float) -> float:
     return round(len(paid_pieces(span_seconds)) * _V1["pieceCapUsd"], 2)
 
 
-#: The size of one sub-window.
+#: The size of one sub-window by route. **Seat: set from a measurement, see
+#: `docs/EYES-API.md` section 8**; paid: a 60 s clip of a busy video filled 16,384 output
+#: tokens (thinking included) and was cut off mid-answer, so 60 s is a ceiling, not a target.
+SEAT_UNIT_SECONDS = 300.0
 PAID_UNIT_SECONDS = _V1["paidPieceSeconds"]
 
 #: Said, before anything is downloaded, when no backend exists for the request's user.
@@ -110,10 +121,15 @@ PAID_FPS = float(_V1["fps"])
 SOUND_MAX_OUTPUT_TOKENS = 8192
 SOUND_CAP_USD = 0.3
 
-OVERVIEW_MAX_SECONDS = 3600
-OVERVIEW_MAX_BYTES = 400 * 1024**2
+#: Overview: one ask over the whole file, so bound by the seat file limits (PLAN, section 5.9).
+OVERVIEW_MAX_SECONDS = bv.WEB_MAX_SECONDS
+OVERVIEW_MAX_BYTES = bv.WEB_MAX_BYTES
 #: The answer is an arc, parts and a cast: small. Counts thinking.
 OVERVIEW_MAX_OUTPUT_TOKENS = 16384
+
+#: `cap_usd` a seats-only ask is sent with: the gateway needs a figure above zero, and no seat
+#: charges it.
+SEATS_ONLY_CAP_USD = 0.5
 
 #: Keyframe search: how far before the asked start to look for the keyframe the cut will use.
 KEYFRAME_LOOKBACK_SECONDS = 30.0
@@ -136,7 +152,7 @@ class RangeFailure(Exception):  # noqa: N818 - names the request's own outcome
         self.reason = reason
         self.message = message
         self.windows = windows or []
-        #: Extra fields for the failure document (`paidOption` on `inference_unavailable`).
+        #: Extra fields for the failure document (`paidOption` on `seats_unavailable`).
         self.extra: dict[str, Any] = {}
 
 
@@ -509,14 +525,31 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
-def sound_credited(way: str | None) -> bool:
-    """Whether an answer may be asked about sound: not when it was made from still frames."""
-    return way != "frames"
+def window_claim(job: Any) -> dict[str, Any]:
+    """Which model a window says answered it. OpenRouter names the one it used; the paid route's
+    `asked` model (`MODEL`) is right only where the asker chose it, which here nobody did."""
+    if (job.answered_by.surface or "") == "openrouter":
+        return {"model": job.model, "modelSurface": "openrouter", "modelIsDefault": False}
+    return bv.model_claim(job.route, job.seat, MODEL)
+
+
+def sound_credited(way: str | None, answered_by: str | None, surface: str | None) -> bool:
+    """Whether a route may be asked about sound, as `soundVerdict` in hearing.ts decides.
+
+    Frames never hear; the paid route does; a seat only if it is in the hearing table
+    (`measured`, or `published`, which Functions prints with a caution).
+    """
+    if way == "frames":
+        return False
+    if answered_by == "api":
+        return True
+    return (surface or "").strip().lower() in ("antigravity", "gemini.google.com")
 
 
 def rebase_transcript(
     lines: list[dict[str, Any]], clip_start: float, length: float
 ) -> list[dict[str, Any]]:
+    """Transcript lines in the clip's own timeline: the clip is the video the seat sees."""
     out: list[dict[str, Any]] = []
     for line in lines:
         a = max(0.0, float(line["start"]) - clip_start)
@@ -551,32 +584,37 @@ def ask_request_id(
     index: int,
     start: float,
     end: float,
+    channel: list[str],
 ) -> str:
-    """The id of one ask. Every ask of a request must have its own, and a re-run of the same request
-    and attempt must reproduce it: the spend ledger is keyed on it.
+    """The gateway's id for one ask. A repeat id REJOINS its first job and hands back its answer
+    (silently, and free), so every ask of a request must have its own, and a re-run of the same
+    request and attempt must reproduce it.
 
     `kind` (picture, sound or overview), the attempt and the span come first, readable, where
-    the 128-character truncation cannot reach them; the eyes id (an unbounded string)
+    the gateway's 128-character truncation cannot reach them; the eyes id (an unbounded string)
     is cut for reading and carried whole in a digest of everything that distinguishes the ask,
     so two long ids that share a prefix still differ.
     """
+    from .bloomwinnow import request_id
+
     digest = hashlib.sha256(
         json.dumps(
-            [kind, eyes_id, attempt, index, round(start, 3), round(end, 3)]
+            [kind, eyes_id, attempt, index, round(start, 3), round(end, 3), sorted(channel)]
         ).encode()
     ).hexdigest()[:20]
-    return r.request_id(
+    return request_id(
         "eyes-range", kind, f"a{attempt}", f"{start:g}-{end:g}", eyes_id[:24], digest
     )
 
 
 def ask_gateway(
-    gateway: r.Router,
+    gateway: Any,
     *,
     prompt: str,
     uri: str,
     length: float,
     schema: dict[str, Any],
+    channel: list[str],
     cap_usd: float,
     request_key: tuple[Any, ...],
     transcript: list[dict[str, Any]],
@@ -587,30 +625,39 @@ def ask_gateway(
 ) -> Asked:
     """One ask, polled to its end. Raises the typed failure for anything that is not an answer.
 
-    The ask is **static**, low resolution, at `fps` (a range unit sends `PAID_FPS`, 10, because
-    1 fps read 1 of 10 events of 0.1 s and 10 fps read 10 of 10; sound and an overview send 1,
-    since neither reads frames for their time): a bounded mode, measured on this schema
-    (2026-12-18). Agentic is not used because its bill is not bounded by its estimate (1.1x and
-    2.75x of the flat estimate on two reports) and has never been measured on an `eyes.v1`
-    answer. `max_output_tokens` is sent so a busy unit finishes.
+    A paid leg in `channel` is **static**, low resolution, at `fps` (they apply to the `api` leg
+    only; a range unit sends `PAID_FPS`, 10, because 1 fps read 1 of 10 events of 0.1 s and 10
+    fps read 10 of 10; sound and an overview send 1, since neither reads frames for their
+    time): a bounded mode, measured on this schema (2026-12-18). Agentic
+    is not used because its bill is not bounded by its estimate (1.1x and 2.75x of the flat
+    estimate on two reports) and has never been measured on an `eyes.v1` answer.
+    `max_output_tokens` is sent so a busy unit finishes. `over_cap_stopped` is billed and not
+    retryable.
     """
-    job = gateway.ask(
+    router = r.as_router(gateway, "video")
+    placement, spend = r.from_channels(channel, cap_usd)
+    paid_leg = spend.allow_paid
+    job = router.ask(
         r.Ask(
             prompt=prompt,
+            #: `best` is the model eyes has always named (`MODEL`); a test pins the two. The
+            #: rate is explicit and only the paid leg's: a seat ignores it and a web-only ask
+            #: refuses it.
             need=r.Need(
                 level=r.LEVEL_BEST,
                 modalities_in=(r.MODALITY_TEXT, r.MODALITY_VIDEO),
                 modality_out=r.OUT_JSON,
                 #: Only a range unit reads time off the pictures (it sends more than 1 fps);
-                #: sound and an overview do not, and asking them for tight time would only make
-                #: the frames way sample twice as hard for nothing.
+                #: sound and an overview do not, and asking them for tight time would only
+                #: make the frames way sample twice as hard for nothing. The old fields
+                #: ignore this; bloomwinnow's general ask picks the way and the rate from it.
                 time=(
                     r.Time(precision_s=1.0, frame_exact=r.FRAME_EXACT_PREFERRED)
                     if fps > 1.0
                     else None
                 ),
             ),
-            spend=r.Spend(allow_paid=True, ceiling_usd=cap_usd),
+            spend=spend,
             media=media
             if media is not None
             else r.Media(
@@ -618,38 +665,56 @@ def ask_gateway(
                 url=uri,
                 start_s=0.0,
                 end_s=length,
-                resolution="low",
-                fps=fps,
+                resolution="low" if paid_leg else None,
+                fps=fps if paid_leg else None,
                 transcript=transcript,
             ),
-            request_id=ask_request_id(*request_key),
+            request_id=ask_request_id(*request_key, channel),
             output_schema=schema,
-            max_output_tokens=max_output_tokens,
+            placement=placement,
+            max_output_tokens=max_output_tokens if paid_leg else None,
         )
     )
     deadline = time.monotonic() + UNIT_DEADLINE_SECONDS
     while not job.finished and job.handle and time.monotonic() < deadline:
-        job = gateway.read(job, 45)
+        job = router.read(job, 45)
     if not job.finished:
         raise RangeFailure("timed_out", "the window did not finish inside the job deadline")
 
+    if job.reason == r.OVER_CAP_STOPPED:
+        usage = _usage_of(job)
+        reported = job.cost_usd or 0.0
+        usage.extra_cost_usd = max(0.0, reported - usage.token_cost_usd)
+        raise EyesOverCapStopped(
+            f"bloomwinnow stopped the window past its budget: billed at least "
+            f"${usage.cost_usd:.4f}",
+            usage,
+            job.cost_usd,
+        )
     if job.refusal_kind in r.CONTENT_REFUSALS:
         raise RangeFailure(f"blocked_{job.refusal_kind}", str(job.refusal_detail or "blocked"))
     if job.declined:
         reason = job.reason or "no reason"
         if r.is_held_reason(reason):
-            raise Declined(f"OpenRouter refused the ask on spend: {reason}", held=True)
-        raise Declined(f"OpenRouter refused the ask: {reason}")
+            raise Declined(f"bloomwinnow refused the ask on spend: {reason}", held=True)
+        raise Declined(f"bloomwinnow refused the ask: {reason}")
     if not job.answer:
         detail = (
             f"status {job.backend_status}, reason {job.reason}, {job.error or 'no error text'}"
         )
+        if not paid_leg:
+            #: Only seats were offered and none produced an answer (a seat that ran out its
+            #: deadline queued behind others, say): that is "no seat answered", which carries
+            #: the paid option and keeps the pieces already answered, not a bad answer.
+            raise Declined(f"no subscription seat produced an answer ({detail})"[:300])
         raise RangeFailure("invalid_output", f"the gateway returned no output ({detail})"[:300])
-    return Asked(job=job, usage_usd=float(job.cost_usd or 0.0))
+    paid = not job.free
+    reported = job.cost_usd if job.cost_usd is not None else _usage_of(job).cost_usd
+    return Asked(job=job, usage_usd=float(reported) if paid else 0.0)
 
 
-class Declined(Exception):  # noqa: N818 - a refusal is a value, not a fault
-    """The ask was refused. `held` is a spend refusal."""
+class Declined(Exception):  # noqa: N818 - "no seat answered" is a value, not a fault
+    """The ask was refused. Never a reason to pay by itself. `held` is a spend refusal."""
 
     def __init__(self, message: str, held: bool = False) -> None:
         super().__init__(message)
@@ -683,7 +748,7 @@ class Deps:
     """Everything the run touches outside Firestore, injectable."""
 
     storage: Any
-    gateway: r.Router | None
+    gateway: Any
     prompts: dict[str, str]
     range_schema: dict[str, Any]
     sound_schema: dict[str, Any]
@@ -692,6 +757,7 @@ class Deps:
     upload: Callable[[Path, str], tuple[str, str]]
     delete_object: Callable[[str], None]
     transcript: Callable[[str], dict[str, Any] | None]
+    seats_enabled: Callable[[], bool]
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
@@ -711,7 +777,7 @@ class Progress:
 
 
 def paid_option(db: Any, start: float, end: float) -> dict[str, Any]:
-    """What the paid route would cost, written on `inference_unavailable`."""
+    """What the paid route would cost, written on `seats_unavailable`."""
     span = end - start
     cap_total = v1_cap_usd(span)
     try:
@@ -770,16 +836,14 @@ def self_failure(
     why: str | None = None,
     overview: float | None = None,
 ) -> RangeFailure:
-    """`spend_held` when the paid route was allowed and closed, else `inference_unavailable` with
-    what it would cost, so a person can choose to allow it."""
+    """`spend_held` when the paid route was allowed and closed, else `seats_unavailable` with
+    what the paid route would cost, so a person can choose to press for it."""
     if held:
         return RangeFailure(
             "spend_held",
             (why or "the month's cap or this request's ceiling holds the paid route")[:300],
         )
-    failure = RangeFailure(
-        "inference_unavailable", (why or "the request does not allow a paid ask")[:300]
-    )
+    failure = RangeFailure("seats_unavailable", (why or "no subscription seat answered")[:300])
     failure.extra["paidOption"] = (
         paid_option(db, params.start, params.end)
         if overview is None
@@ -822,7 +886,7 @@ def run(
             if deps.gateway is None:
                 #: Nothing can answer, so nothing is fetched: a cloud download of a video no
                 #: backend will be asked about is minutes of egress and an honest failure late.
-                raise RangeFailure("inference_unavailable", NO_CONNECTION)
+                raise RangeFailure("seats_unavailable", NO_CONNECTION)
             if overview:
                 _run_overview(db, store, params, owner, deps, progress, work, sleep)
             else:
@@ -831,6 +895,30 @@ def run(
             log.warning("stopping: %s", error)
         except RangeFailure as failure:
             _write_failure(store, failure, progress)
+        except EyesOverCapStopped as stopped:
+            _account(store, owner, progress, stopped.usage.cost_usd, uncertain=True)
+            #: The window is in `windows[]` as what it is -- failed, billed, uncertain -- so the
+            #: failure's index points at something and the bill is visible beside it.
+            unit = progress.current or Unit(0.0, 0.0)
+            progress.windows.append(
+                {
+                    "start": unit.start,
+                    "end": unit.end,
+                    "status": "failed",
+                    "route": "paid",
+                    "costUsd": round(stopped.usage.cost_usd, 6),
+                    "billUncertain": True,
+                    "madeFrom": {"answeredBy": "api"},
+                }
+            )
+            _write_failure(
+                store,
+                RangeFailure(
+                    "over_cap_stopped", str(stopped)[:300], [len(progress.windows) - 1]
+                ),
+                progress,
+            )
+        #: After `EyesOverCapStopped`, its subclass, which is billed and must not be read as this.
         except EyesError as error:
             #: The model's answer did not validate, after the checks in `eyes_v1`: typed, and
             #: retryable, because a second ask may answer properly. Not a bug.
@@ -883,7 +971,7 @@ def _write_failure(store: Store, failure: RangeFailure, progress: Progress) -> N
 #: warning code that says so.
 PARTWAY_STOPS = {
     "spend_held": "spend_held_partway",
-    "inference_unavailable": "inference_unavailable_partway",
+    "seats_unavailable": "seats_unavailable_partway",
 }
 
 
@@ -914,7 +1002,14 @@ def _run_request(
     end = min(params.end, duration)
     transcript = deps.transcript(params.video_id) if params.kind == "youtube" else None
 
-    pending = plan_units(params.start, end, PAID_UNIT_SECONDS)
+    #: A worker with no seats has nothing that can take a seat-sized unit (`_run_unit` offers
+    #: only paid-sized ones to the paid route), so it plans paid-sized pieces from the start.
+    #: Found writing the overlap tests: a seatless 40 s range was held as `spend_held` before
+    #: anything was asked, because the one 40 s unit was "seat only". The live check was exactly
+    #: 30 s, which fits.
+    pending = plan_units(
+        params.start, end, SEAT_UNIT_SECONDS if deps.seats_enabled() else PAID_UNIT_SECONDS
+    )
     unasked: list[Unit] = []
     stop_reason = ""
     while pending:
@@ -923,7 +1018,12 @@ def _run_request(
         try:
             _run_unit(db, store, params, owner, deps, progress, work, source, transcript,
                       unit, index, sleep)
+        except _SplitForPaid as split:
+            pending = split.units + pending
         except RangeFailure as failure:
+            #: A stop partway through (the month or ceiling closed the paid route, or every seat
+            #: declined and paid was never offered) is not a failure of what was answered: with
+            #: at least one piece in hand the request is done and says what it did not ask.
             if failure.reason not in PARTWAY_STOPS or not progress.answers:
                 raise
             stop_reason = failure.reason
@@ -974,14 +1074,14 @@ def _finish_range(
         why = (
             "The month's cap or this request's ceiling stopped the paid route"
             if stop_reason == "spend_held"
-            else "The paid route was not offered"
+            else "No subscription seat answered and the paid route was not offered"
         )
         warnings.append(
             {
                 "code": PARTWAY_STOPS[stop_reason],
                 "message": (
-                    f"{why} after {first} of {first + len(unasked)} pieces: "
-                    f"{eyes_v1.r1(unasked[0].start)} to "
+                    f"{why} after {first} of {first + len(unasked)} pieces, and no "
+                    f"subscription seat answered the rest: {eyes_v1.r1(unasked[0].start)} to "
                     f"{eyes_v1.r1(end)} s was not asked."
                 ),
                 "windows": list(range(first, first + len(unasked))),
@@ -1005,6 +1105,12 @@ def _finish_range(
 
 # ------------------------------------------------------------------------------ the link route
 #
+# A fallback and nothing more: the file could not be fetched (yt-dlp is refused from a cloud IP
+# more often than not), the video is a YouTube one, no seat is built for this task and the paid
+# route is allowed. A model that reads a YouTube link (OpenRouter's Gemini on Google AI Studio)
+# is asked about the window of the link instead. Three differences from the file route, each
+# one visible in what is stored:
+#
 #   * **The whole video is billed.** The ask is priced for the length of the video, not the
 #     window, and the request is refused in words, with the price, before anything is asked, when
 #     that does not fit.
@@ -1018,10 +1124,10 @@ def _finish_range(
 LINK_MAX_PIECES = 10
 
 #: Seconds of the video either side of an inner boundary that an OpenRouter piece is also shown
-#: (and then trimmed back to its own span: `eyes_v1.trim_to_span`). A cut half a second before
-#: the end of a piece was missed by the piece it ended and, on the next piece's side, belonged
-#: to no one (live check 2026-12-19, the Chaplin cut at 99.52 s of a 70-100 s clip, missed
-#: twice).
+#: (and then trimmed back to its own span: `eyes_v1.trim_to_span`). A cut half a second before the
+#: end of a piece was missed by the piece it ended and, on the next piece's side, belonged to no
+#: one (live check 2026-12-19, the Chaplin cut at 99.52 s of a 70-100 s clip, missed twice). Seat
+#: and owner pieces are cut exactly as they always were.
 OVERLAP_SECONDS = 1.5
 
 
@@ -1038,9 +1144,13 @@ LINK_CAP_MARGIN = 1.5
 
 
 def link_allowed(params: Params, deps: Deps, failure: RangeFailure) -> bool:
+    """Whether this failed fetch may go on as a link: a download failed, on a YouTube video, for
+    a task whose router has no seat, with the paid route allowed."""
     if failure.reason != "fetch_failed" or params.kind != "youtube" or not params.allow_paid:
         return False
-    return deps.gateway is not None
+    if deps.gateway is None:
+        return False
+    return r.as_router(deps.gateway, "video").backend_named(r.ROUTE_BLOOMWINNOW) is None
 
 
 def _link_media(
@@ -1057,13 +1167,7 @@ def _link_media(
 
 
 def _link_price(
-    gateway: r.Router,
-    params: Params,
-    start: float,
-    end: float,
-    duration: float,
-    pieces: int,
-    why: str,
+    gateway: Any, params: Params, start: float, end: float, duration: float, pieces: int, why: str
 ) -> float:
     """What one piece is estimated at, for the whole video; refuses in words when it will not fit.
 
@@ -1071,8 +1175,9 @@ def _link_price(
     anything is asked. The user's monthly cap is the backend's to check, ask by ask, and a refusal
     from it arrives with its own figures.
     """
+    router = r.as_router(gateway, "video")
     try:
-        per_piece = gateway.measure(
+        per_piece = router.measure(
             r.Ask(
                 prompt="",
                 need=r.Need(
@@ -1112,6 +1217,8 @@ def _run_request_by_link(
     sleep: Callable[[float], None],
     failure: RangeFailure,
 ) -> None:
+    from .bloomwinnow_video import transcript_lines
+
     why = f"The download failed ({failure.message[:120]})."
     duration = params.duration_seconds
     if not duration or duration <= 0:
@@ -1141,7 +1248,7 @@ def _run_request_by_link(
         progress.current = unit
         head, tail = context_for(unit, params.start, end)
         shown_start, shown_end = unit.start - head, unit.end + tail
-        lines = r.transcript_lines(transcript, shown_start, shown_end)
+        lines = transcript_lines(transcript, shown_start, shown_end)
         prompt = build_prompt(
             deps.prompts, shown_end, progress.known, no_transcript=not lines,
             grain=params.grain, start=shown_start, absolute_times=True,
@@ -1163,6 +1270,7 @@ def _run_request_by_link(
                 uri="",
                 length=shown_end - shown_start,
                 schema=deps.range_schema,
+                channel=[bv.CHANNEL_API],
                 cap_usd=cap,
                 request_key=("link", store.eyes_id, store.attempt, index, unit.start, unit.end),
                 transcript=lines,
@@ -1192,6 +1300,7 @@ def _run_request_by_link(
             )
         progress.answers.append(answer)
         progress.known.extend(answer.movers)
+        claim = window_claim(job)
         progress.windows.append(
             {
                 "start": unit.start,
@@ -1202,12 +1311,14 @@ def _run_request_by_link(
                 "billUncertain": asked.uncertain,
                 "madeFrom": {
                     "answeredBy": job.answered_by.channel,
-                    "modelSurface": "openrouter",
+                    "modelSurface": claim["modelSurface"],
+                    "whyPaid": "no_file_to_cut",
                     "way": "link",
                     "saw": job.saw,
                     "fps": None,
-                    "model": job.model,
-                    "modelIsDefault": False,
+                    "model": claim["model"],
+                    "modelIsDefault": claim["modelIsDefault"],
+                    "searched": job.searched,
                     "transcriptLines": len(lines),
                     "clip": {"startSeconds": 0.0, "offsetExact": False},
                 },
@@ -1215,7 +1326,7 @@ def _run_request_by_link(
         )
         log.info(
             "%s piece %d [%s-%s] by link, answered by %s $%.4f",
-            store.eyes_id, index, unit.start, unit.end, job.model, asked.usage_usd,
+            store.eyes_id, index, unit.start, unit.end, claim["model"], asked.usage_usd,
         )
         store.write({"windows": progress.windows})
     progress.sound_missing = True
@@ -1232,6 +1343,8 @@ def _run_overview_by_link(
     sleep: Callable[[float], None],
     failure: RangeFailure,
 ) -> None:
+    from .bloomwinnow_video import transcript_lines
+
     why = f"The download failed ({failure.message[:120]})."
     duration = params.duration_seconds
     if not duration or duration <= 0:
@@ -1242,7 +1355,7 @@ def _run_overview_by_link(
         )
     per_piece = _link_price(deps.gateway, params, 0.0, duration, duration, 1, why)
     transcript = deps.transcript(params.video_id)
-    lines = r.transcript_lines(transcript, 0.0, duration)
+    lines = transcript_lines(transcript, 0.0, duration)
     user = deps.prompts["eyesV1OverviewUser"].replace("{duration}", format_seconds(duration))
     prompt = "\n\n".join(
         [deps.prompts["eyesV1System"], user]
@@ -1267,6 +1380,7 @@ def _run_overview_by_link(
             uri="",
             length=duration,
             schema=deps.overview_schema,
+            channel=[bv.CHANNEL_API],
             cap_usd=cap,
             request_key=("link-overview", store.eyes_id, store.attempt, 0, 0.0, duration),
             transcript=lines,
@@ -1283,6 +1397,7 @@ def _run_overview_by_link(
     overview, _repairs = eyes_v1.parse_overview_answer(
         job.answer, duration, way=job.way, fps=job.fps
     )
+    claim = window_claim(job)
     progress.windows.append(
         {
             "start": 0.0,
@@ -1293,12 +1408,14 @@ def _run_overview_by_link(
             "billUncertain": False,
             "madeFrom": {
                 "answeredBy": job.answered_by.channel,
-                "modelSurface": "openrouter",
+                "modelSurface": claim["modelSurface"],
+                "whyPaid": "no_file_to_cut",
                 "way": "link",
                 "saw": job.saw,
                 "fps": None,
-                "model": job.model,
-                "modelIsDefault": False,
+                "model": claim["model"],
+                "modelIsDefault": claim["modelIsDefault"],
+                "searched": job.searched,
                 "transcriptLines": len(lines),
                 "clip": {"startSeconds": 0.0, "offsetExact": False},
             },
@@ -1327,6 +1444,8 @@ def _run_overview(
     sleep: Callable[[float], None],
 ) -> None:
     """One ask over the whole file: an arc, parts, turns, an ending and a cast."""
+    from .bloomwinnow_video import transcript_lines
+
     too_long = "too_long_for_overview"
     if params.duration_seconds is not None and params.duration_seconds > OVERVIEW_MAX_SECONDS:
         raise RangeFailure(
@@ -1336,7 +1455,7 @@ def _run_overview(
         )
     if deps.gateway is None:
         raise RangeFailure(
-            "inference_unavailable", "no OpenRouter account is connected, and it is what answers this"
+            "seats_unavailable", "the video gateway is not configured on this worker"
         )
     try:
         source = deps.fetch_source(params, work)
@@ -1356,7 +1475,7 @@ def _run_overview(
         )
     progress.current = Unit(0.0, duration)
     transcript = deps.transcript(params.video_id) if params.kind == "youtube" else None
-    lines = r.transcript_lines(transcript, 0.0, duration)
+    lines = transcript_lines(transcript, 0.0, duration)
     user = deps.prompts["eyesV1OverviewUser"].replace("{duration}", format_seconds(duration))
     prompt = "\n\n".join(
         [deps.prompts["eyesV1System"], user]
@@ -1373,7 +1492,10 @@ def _run_overview(
             )
             if ceiling > 0 and verdict.allowed:
                 use_paid, cap = True, ceiling
-        if not use_paid:
+        channel = [bv.CHANNEL_WEB, bv.CHANNEL_CLI] if deps.seats_enabled() else []
+        if use_paid:
+            channel.append(bv.CHANNEL_API)
+        if not channel:
             raise self_failure(db, params, held=params.allow_paid, overview=duration)
         try:
             asked = ask_gateway(
@@ -1382,7 +1504,8 @@ def _run_overview(
                 uri=uri,
                 length=duration,
                 schema=deps.overview_schema,
-                cap_usd=cap,
+                channel=channel,
+                cap_usd=cap if use_paid else min(cap, SEATS_ONLY_CAP_USD),
                 request_key=("overview", store.eyes_id, store.attempt, 0, 0.0, duration),
                 transcript=lines,
                 max_output_tokens=OVERVIEW_MAX_OUTPUT_TOKENS,
@@ -1399,22 +1522,26 @@ def _run_overview(
         overview, _repairs = eyes_v1.parse_overview_answer(
             job.answer, duration, way=job.way, fps=job.fps
         )
+        route = "subscription" if job.free else "paid"
+        claim = window_claim(job)
         progress.windows.append(
             {
                 "start": 0.0,
                 "end": round(duration, 1),
                 "status": "done",
-                "route": "paid",
+                "route": route,
                 "costUsd": round(asked.usage_usd, 6),
                 "billUncertain": False,
                 "madeFrom": {
                     "answeredBy": job.answered_by.channel,
-                    "modelSurface": "openrouter",
+                    "modelSurface": claim["modelSurface"],
+                    "whyPaid": "no_seat_answered" if route == "paid" else None,
                     "way": job.way,
                     "saw": job.saw,
                     "fps": job.fps,
-                    "model": job.model,
-                    "modelIsDefault": False,
+                    "model": claim["model"],
+                    "modelIsDefault": claim["modelIsDefault"],
+                    "searched": job.searched,
                     "transcriptLines": len(lines),
                     "clip": {"startSeconds": 0.0, "offsetExact": True},
                 },
@@ -1448,6 +1575,14 @@ def _run_overview(
     store.done(body)
 
 
+class _SplitForPaid(Exception):  # noqa: N818 - control flow
+    """A seat unit no seat answered, to be asked again as paid-sized pieces."""
+
+    def __init__(self, units: list[Unit]) -> None:
+        super().__init__("split for the paid route")
+        self.units = units
+
+
 def _run_unit(
     db: Any,
     store: Store,
@@ -1462,16 +1597,19 @@ def _run_unit(
     index: int,
     sleep: Callable[[float], None],
 ) -> None:
+    from .bloomwinnow_video import transcript_lines
+
     progress.current = unit
     if deps.gateway is None:
         raise RangeFailure(
-            "inference_unavailable", "no OpenRouter account is connected, and it is what answers this"
+            "seats_unavailable", "the video gateway is not configured on this worker"
         )
-    head, tail = context_for(unit, params.start, params.end)
+    seats_on = deps.seats_enabled()
+    head, tail = (0.0, 0.0) if seats_on else context_for(unit, params.start, params.end)
     shown_start, shown_end = unit.start - head, unit.end + tail
     clip = cut_clip(source, shown_start, shown_end, work / f"unit-{index}.mp4")
     lines = rebase_transcript(
-        r.transcript_lines(transcript, shown_start, shown_end), clip.start, clip.length
+        transcript_lines(transcript, shown_start, shown_end), clip.start, clip.length
     )
     prompt = build_prompt(
         deps.prompts, clip.length, progress.known, no_transcript=not lines, grain=params.grain
@@ -1479,15 +1617,22 @@ def _run_unit(
     object_path, uri = deps.upload(clip.path, f"{store.eyes_id}-{index}")
     try:
         cap = v1_cap_usd(clip.length)
+        #: A unit over the paid size is only ever offered to seats: a paid answer that outgrows
+        #: its output budget is truncated, unusable and billed. On decline it is split.
+        seat_only_unit = unit.end - unit.start > PAID_UNIT_SECONDS
         use_paid = False
-        if params.allow_paid:
+        if params.allow_paid and not seat_only_unit:
             ceiling = request_ceiling(cap, params, progress)
             verdict = budget.eyes_window_verdict(
                 db, store.spend_id, pot_usd(progress), ceiling, billed_to_uid=store.billed_to_uid
             )
             if ceiling > 0 and verdict.allowed:
                 use_paid, cap = True, ceiling
-        if not use_paid:
+        channel = [bv.CHANNEL_WEB, bv.CHANNEL_CLI] if seats_on else []
+        if use_paid:
+            channel.append(bv.CHANNEL_API)
+        if not channel:
+            #: Nothing is on offer: the seats are switched off and the paid leg is closed.
             raise self_failure(db, params, held=params.allow_paid)
         try:
             asked = ask_gateway(
@@ -1496,13 +1641,18 @@ def _run_unit(
                 uri=uri,
                 length=clip.length,
                 schema=deps.range_schema,
-                cap_usd=cap,
+                channel=channel,
+                cap_usd=cap if use_paid else min(cap, SEATS_ONLY_CAP_USD),
                 request_key=("picture", store.eyes_id, store.attempt, index, unit.start, unit.end),
                 transcript=lines,
                 fps=PAID_FPS,
                 sleep=sleep,
             )
         except Declined as declined:
+            if seat_only_unit and params.allow_paid:
+                raise _SplitForPaid(
+                    plan_units(unit.start, unit.end, PAID_UNIT_SECONDS)
+                ) from declined
             raise self_failure(db, params, held=params.allow_paid, why=str(declined)) from declined
         job = asked.job
         _account(
@@ -1527,30 +1677,34 @@ def _run_unit(
             )
         progress.answers.append(answer)
         progress.known.extend(answer.movers)
+        route = "subscription" if job.free else "paid"
+        claim = window_claim(job)
         window = {
             "start": unit.start,
             "end": unit.end,
             "status": "done",
-            "route": "paid",
+            "route": route,
             "costUsd": round(asked.usage_usd, 6),
             "billUncertain": asked.uncertain,
             "madeFrom": {
                 "answeredBy": job.answered_by.channel,
-                "modelSurface": "openrouter",
+                "modelSurface": claim["modelSurface"],
+                "whyPaid": "no_seat_answered" if route == "paid" else None,
                 "way": job.way,
                 "saw": job.saw,
                 "fps": job.fps,
-                "model": job.model,
-                "modelIsDefault": False,
+                "model": claim["model"],
+                "modelIsDefault": claim["modelIsDefault"],
+                "searched": job.searched,
                 "transcriptLines": len(lines),
                 "clip": {"startSeconds": round(clip.start, 3), "offsetExact": clip.exact},
             },
         }
         progress.windows.append(window)
         log.info(
-            "%s unit %d [%s-%s] answered by %s way=%s fps=%s $%.4f",
-            store.eyes_id, index, unit.start, unit.end, job.model, job.way, job.fps,
-            asked.usage_usd,
+            "%s unit %d [%s-%s] asked %s, answered by %s (%s) way=%s fps=%s route=%s $%.4f",
+            store.eyes_id, index, unit.start, unit.end, "+".join(channel), job.answered_by.channel,
+            claim["modelSurface"], job.way, job.fps, route, asked.usage_usd,
         )
         _ask_sound(db, store, params, owner, deps, progress, unit, clip, uri, index, job, sleep)
         store.write({"windows": progress.windows})
@@ -1573,18 +1727,21 @@ def _ask_sound(
     sleep: Callable[[float], None],
 ) -> None:
     """The second ask, of the same clip, only on a route credited with hearing it."""
-    if not sound_credited(range_job.way):
-        log.info("%s unit %d: no sound ask (way %s is not credited with hearing)",
-                 store.eyes_id, index, range_job.way)
+    surface = progress.windows[-1]["madeFrom"]["modelSurface"]
+    if not sound_credited(range_job.way, range_job.answered_by.channel, surface):
+        log.info("%s unit %d: no sound ask (route %s/%s is not credited with hearing)",
+                 store.eyes_id, index, surface, range_job.way)
         return
+    paid = range_job.answered_by.channel == "api"
     cap = SOUND_CAP_USD
-    ceiling = request_ceiling(cap, params, progress)
-    verdict = budget.eyes_window_verdict(
-        db, store.spend_id, pot_usd(progress), ceiling, billed_to_uid=store.billed_to_uid
-    )
-    if ceiling < cap or not verdict.allowed:
-        progress.sound_missing = True
-        return
+    if paid:
+        ceiling = request_ceiling(cap, params, progress)
+        verdict = budget.eyes_window_verdict(
+                db, store.spend_id, pot_usd(progress), ceiling, billed_to_uid=store.billed_to_uid
+            )
+        if ceiling < cap or not verdict.allowed:
+            progress.sound_missing = True
+            return
     prompt = (
         deps.prompts["eyesV1System"]
         + "\n\n"
@@ -1599,7 +1756,8 @@ def _ask_sound(
             uri=uri,
             length=clip.length,
             schema=deps.sound_schema,
-            cap_usd=cap,
+            channel=[bv.CHANNEL_API] if paid else [bv.CHANNEL_WEB, bv.CHANNEL_CLI],
+            cap_usd=cap if paid else min(cap, SEATS_ONLY_CAP_USD),
             request_key=("sound", store.eyes_id, store.attempt, index, unit.start, unit.end),
             transcript=[],
             max_output_tokens=SOUND_MAX_OUTPUT_TOKENS,
@@ -1612,8 +1770,9 @@ def _ask_sound(
             progress.windows[-1]["costUsd"] + asked.usage_usd, 6
         )
         log.info(
-            "%s unit %d: sound answered by %s way=%s $%.4f",
-            store.eyes_id, index, asked.job.model, asked.job.way, asked.usage_usd,
+            "%s unit %d: sound asked %s, answered by %s way=%s $%.4f",
+            store.eyes_id, index, "+".join(["api"] if paid else ["web", "cli"]),
+            asked.job.answered_by.channel, asked.job.way, asked.usage_usd,
         )
         progress.sounds.append(
             eyes_v1.parse_sound_answer(
@@ -1627,6 +1786,10 @@ def _ask_sound(
                 fps=asked.job.fps,
             )
         )
+    except EyesOverCapStopped as stopped:
+        _account(store, owner, progress, stopped.usage.cost_usd, uncertain=True)
+        progress.windows[-1]["billUncertain"] = True
+        progress.sound_missing = True
     except (RangeFailure, Declined, EyesError) as error:
         log.warning("sound ask for window %d did not answer: %s", index, error)
         progress.sound_missing = True
@@ -1636,11 +1799,13 @@ def _ask_sound(
 
 
 def build_deps(
-    config: Any, db: Any, route: Callable[[], r.Router | None]
+    config: Any, db: Any, route: Callable[[r.Router | None], r.Router | None] | None = None
 ) -> Deps:
     """The real collaborators: Storage, the gateway, yt-dlp and the handoff bucket.
 
-    `route` is the task's own routing (`routing.router_for`): the router its user may use.
+    `route` is the task's own routing (`routing.router_for`): the router this worker built goes
+    in, the one this task's user may use comes out. The same object for the owner with no
+    OpenRouter connection, which is every task today.
     """
     from . import gemini_file
     from .render import load_prompts, load_schema
@@ -1677,9 +1842,25 @@ def build_deps(
         object_path, uri, _type = gemini_file.upload_for_gateway(path, storage, "eyes-range", key)
         return object_path, uri
 
+    def seats_enabled() -> bool:
+        if gateway is not None and gateway.backend_named(r.ROUTE_BLOOMWINNOW) is None:
+            # No seat is built for this task (the cloud worker, or a user with only OpenRouter),
+            # so none may be planned for: the owner's videoSub switch is not theirs.
+            return False
+        try:
+            return bool(bv.video_sub_enabled(db))
+        except Exception as error:  # noqa: BLE001 - a blip must not move work onto a seat
+            log.warning("could not read videoSub: %s", error)
+            return False
+
+    gateway = (
+        route(router_bloomwinnow.video_router(config, db))
+        if route is not None
+        else router_bloomwinnow.video_router(config, db)
+    )
     return Deps(
         storage=storage,
-        gateway=route(),
+        gateway=gateway,
         prompts=load_prompts(),
         range_schema=load_schema("eyes-v1"),
         sound_schema=load_schema("eyes-v1-sound"),
@@ -1688,4 +1869,5 @@ def build_deps(
         upload=upload,
         delete_object=lambda path: delete_handoff_object(storage, path),
         transcript=lambda video_id: storage.read_transcript(video_id),
+        seats_enabled=seats_enabled,
     )

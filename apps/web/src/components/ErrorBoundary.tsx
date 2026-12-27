@@ -62,9 +62,7 @@ export class ErrorBoundary extends Component<Props, State> {
           stopped rather than showing you something wrong. Everything else still works — the
           links above will take you elsewhere.
         </p>
-        {/* Shown rather than hidden behind a toggle: there is one reader of this app and he
-            is the person who would have to debug it. A message he can paste is worth more
-            than a tidier panel. */}
+        {}
         <pre className="mono small">{error.message}</pre>
         <button type="button" onClick={() => this.setState({ error: null })}>
           Try again

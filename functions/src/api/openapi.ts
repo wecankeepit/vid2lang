@@ -90,7 +90,7 @@ export const OPENAPI_DOCUMENT = {
             type: 'object',
             nullable: true,
             description:
-              'Present when `status` is `failed`. `blocked_prohibited` and `blocked_recitation` are never merged. A reason this document does not list is a contract break; treat an unknown one as retryable.',
+              'Present when `status` is `failed`. `blocked_prohibited` and `blocked_recitation` are never merged. `over_cap_stopped` was started, stopped and billed. A reason this document does not list is a contract break; treat an unknown one as retryable.',
             properties: {
               reason: {
                 type: 'string',
@@ -99,8 +99,9 @@ export const OPENAPI_DOCUMENT = {
                   'fetch_failed',
                   'blocked_prohibited',
                   'blocked_recitation',
-                  'inference_unavailable',
+                  'seats_unavailable',
                   'spend_held',
+                  'over_cap_stopped',
                   'invalid_output',
                   'too_long_for_overview',
                   'range_beyond_video',
@@ -113,7 +114,7 @@ export const OPENAPI_DOCUMENT = {
               paidOption: {
                 type: 'object',
                 description:
-                  'On `inference_unavailable` only: what posting the same request with `allowPaid: true` and `maxCostUsd` at least `capUsd` would be admitted at. The real bill can differ from the estimate in either direction.',
+                  'On `seats_unavailable` only: what posting the same request with `allowPaid: true` and `maxCostUsd` at least `capUsd` would be admitted at. The real bill can differ from the estimate in either direction.',
                 properties: {
                   estimatedCostUsd: { type: 'number' },
                   capUsd: { type: 'number' },
@@ -134,7 +135,7 @@ export const OPENAPI_DOCUMENT = {
           },
           warnings: {
             type: 'array',
-            description: 'Free to ignore; ignore codes you do not know. `spend_held_partway` and `inference_unavailable_partway` carry `windows`: the indexes of `windows[]` entries never asked.',
+            description: 'Free to ignore; ignore codes you do not know. `spend_held_partway` and `seats_unavailable_partway` carry `windows`: the indexes of `windows[]` entries never asked.',
             items: {
               type: 'object',
               properties: { code: { type: 'string' }, message: { type: 'string' }, window: { type: 'integer' }, windows: { type: 'array', items: { type: 'integer' } } },
@@ -143,7 +144,7 @@ export const OPENAPI_DOCUMENT = {
           windows: {
             type: 'array',
             description:
-              'One entry per worker window: up to ten (pieces of at most 30 s) for a 300 s range. Never assume the length. What answered it and what it cost, from the run’s own record. A `pending` entry on a `done` request is a piece never asked because the month limit stopped the paid route partway, or nothing could answer it and paid was not allowed (see the `spend_held_partway` and `inference_unavailable_partway` warnings and `coverage.gaps`). `madeFrom.way` null is never read as `file`; an unsaid `saw` is never shown as visual.',
+              'One entry per worker window: one for a subscription seat, up to ten (pieces of at most 30 s) for a paid 300 s range. Never assume the length. What answered it and what it cost, from the run’s own record. A `pending` entry on a `done` request is a piece never asked because the month limit stopped the paid route partway, or no seat answered it and paid was not allowed (see the `spend_held_partway` and `seats_unavailable_partway` warnings and `coverage.gaps`). `madeFrom.way` null is never read as `file`; an unsaid `saw` is never shown as visual.',
             items: {
               type: 'object',
               properties: {
@@ -151,19 +152,20 @@ export const OPENAPI_DOCUMENT = {
                 start: { type: 'number' },
                 end: { type: 'number' },
                 status: { type: 'string', enum: ['done', 'failed', 'pending'] },
-                route: { type: 'string', nullable: true, enum: ['paid'] },
+                route: { type: 'string', nullable: true, enum: ['subscription', 'paid'] },
                 costUsd: { type: 'number', description: 'A floor when `billUncertain` is true.' },
                 billUncertain: { type: 'boolean' },
                 madeFrom: {
                   type: 'object',
                   properties: {
-                    channel: { type: 'string', nullable: true, description: 'How the model was asked: api.' },
-                    service: { type: 'string', nullable: true, description: 'Which service was asked.' },
+                    channel: { type: 'string', nullable: true, description: 'What answered: web, cli or api.' },
+                    seat: { type: 'string', nullable: true },
                     way: { type: 'string', nullable: true, description: 'file or frames.' },
                     saw: { type: 'string', nullable: true },
                     fps: { type: 'number', nullable: true },
-                    model: { type: 'string', nullable: true, description: 'The model that answered.' },
+                    model: { type: 'string', nullable: true, description: 'The model the seat itself reported.' },
                     modelIsDefault: { type: 'boolean', nullable: true },
+                    searched: { type: 'boolean', nullable: true, description: 'null is not false.' },
                     transcriptLines: { type: 'integer', nullable: true },
                     clip: {
                       type: 'object',
@@ -176,10 +178,16 @@ export const OPENAPI_DOCUMENT = {
                   type: 'object',
                   description: '`credit: none` means unknown, not silent.',
                   properties: {
-                    credit: { type: 'string', enum: ['credited', 'none'] },
+                    credit: { type: 'string', enum: ['credited', 'caution', 'none'] },
                     basis: {
                       type: 'string',
-                      enum: ['paid_api_file', 'frames', 'not_credited'],
+                      enum: [
+                        'seat_measured_hearing_file',
+                        'paid_api_file',
+                        'seat_published_unmeasured',
+                        'frames',
+                        'seat_not_credited',
+                      ],
                     },
                   },
                 },
@@ -188,10 +196,11 @@ export const OPENAPI_DOCUMENT = {
           },
           cost: {
             type: 'object',
-            description: 'Summed from the windows’ stored figures, never estimated.',
+            description: 'Summed from the windows’ stored figures, never estimated. `usd: 0` means a seat answered and nobody was billed.',
             properties: {
               usd: { type: 'number' },
               paidUsd: { type: 'number' },
+              windowsOnSubscription: { type: 'integer' },
               windowsPaid: { type: 'integer' },
             },
           },
@@ -235,7 +244,7 @@ export const OPENAPI_DOCUMENT = {
             type: 'object',
             nullable: true,
             description:
-              '`events` and `music`, each entry naming its `window`. Present only for windows whose `sound.credit` is credited. Never counts of repeated sounds, never absence of faint noise. Speech is not here: it is the captions API.',
+              '`events` and `music`, each entry naming its `window`. Present only for windows whose `sound.credit` is credited or caution. Never counts of repeated sounds, never absence of faint noise. Speech is not here: it is the captions API.',
           },
           overview: {
             type: 'object',
@@ -297,9 +306,11 @@ export const OPENAPI_DOCUMENT = {
             type: 'string',
             nullable: true,
             description:
-              'A verbatim source only. `audio_transcript` was transcribed from the audio. The ' +
-              '`whisper_*` values name a local model; treat every one as the same kind of ' +
-              'thing and do not branch on the size.',
+              'A verbatim source only. `bloomwinnow_audio` is a transcript a subscription ' +
+              'seat wrote from the audio, with a capped paid Gemini Flash-Lite call only as a ' +
+              'last resort. The `whisper_*` values appear only on reports made before ' +
+              '2026-12-18, when transcription ran on a local model; treat every `whisper_*` ' +
+              'value as the same kind of thing and do not branch on the size.',
             enum: [
               'youtube_manual',
               'youtube_auto',
@@ -308,7 +319,7 @@ export const OPENAPI_DOCUMENT = {
               'whisper_small',
               'whisper_base',
               'whisper_tiny',
-              'audio_transcript',
+              'bloomwinnow_audio',
             ],
           },
           translation: {
@@ -462,10 +473,11 @@ export const OPENAPI_DOCUMENT = {
                     description:
                       'Free jobs only: transcribe the audio instead of taking the ' +
                       'captions. The name is historical (it once selected a local Whisper ' +
-                      'model); it now means "transcribe the audio", part by part, over ' +
-                      'OpenRouter, which costs money. Off by default: captions for a few ' +
+                      'model); it now means "transcribe the audio". A subscription seat ' +
+                      'transcribes it part by part, and a capped paid Gemini Flash-Lite call ' +
+                      'is used only if every seat fails. Off by default: captions for a few ' +
                       'hundred videos take minutes, while transcribing the same set takes ' +
-                      'hours. Ignored when anything paid was requested, ' +
+                      'hours of seat time. Ignored when anything paid was requested, ' +
                       'because a paid analysis gets the audio transcript regardless.',
                   },
                   uploads: {
@@ -527,9 +539,9 @@ export const OPENAPI_DOCUMENT = {
           'Starts a visual-description request and returns at once; poll `GET /eyes/{eyesId}` ' +
           'until `status` is `done` or `failed`. A window takes minutes. Idempotent: the same ' +
           'account, source, mode, range and grain is the same `eyesId`, and a repeat returns the ' +
-          'existing state without starting or billing anything. Answering costs money, so a ' +
-          'request needs `allowPaid: true`, and it counts against the monthly cap of whoever ' +
-          'asked. Needs the `eyes:write` scope.',
+          'existing state without starting or billing anything. A request on a subscription seat ' +
+          'costs $0; a paid fallback happens only with `allowPaid: true` and counts against the ' +
+          'shared monthly cap. Needs the `eyes:write` scope.',
         requestBody: {
           required: true,
           content: {
@@ -558,7 +570,7 @@ export const OPENAPI_DOCUMENT = {
                   allowPaid: {
                     type: 'boolean',
                     default: false,
-                    description: 'When false nothing is spent: the request fails `inference_unavailable` and names what a paid one would cost.',
+                    description: 'When false only subscription seats are asked, and a window no seat can answer fails `seats_unavailable` rather than spending.',
                   },
                   maxCostUsd: {
                     type: 'number',

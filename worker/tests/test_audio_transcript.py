@@ -1,4 +1,9 @@
-"""The audio route: parts, the ask, the seams and the money. Every gateway call is a stand-in."""
+"""The audio route: parts, the ask, the seams, the money, the switch.
+
+Every gateway call here is a stand-in. What is proven is this module's own logic -- which
+channel it names, what it does with an answer -- and the contract's rules as §15.21 states
+them. That the real gateway answers as the stand-in does is proven only by the first real ask.
+"""
 
 from __future__ import annotations
 
@@ -9,67 +14,64 @@ from typing import Any
 import pytest
 
 from vid2lang_worker import audio_transcript as at
+from vid2lang_worker import bloomwinnow_audio as ba
 from vid2lang_worker import media
-from vid2lang_worker import router as r
 from vid2lang_worker import transcript as transcript_module
 from vid2lang_worker.transcript import Segment, TranscriptUnavailable
 
 # ----------------------------------------------------------------------------- helpers
 
 
-MODEL = "openai/whisper-1"
-
-
-def job(**kw: Any) -> r.Answer:
+def job(**kw: Any) -> ba.AudioJob:
     base: dict[str, Any] = {
-        "kind": r.KIND_AUDIO,
-        "status": r.STATUS_DONE,
+        "status": "done",
         "finished": True,
-        "handle": "gen-1",
+        "audio_id": "aud_1",
         "timed": True,
-        "answered_by": r.AnsweredBy(
-            tier=r.TIER_PAID, surface="openrouter", channel="api", model=MODEL
-        ),
-        "model": MODEL,
+        "schema_ok": True,
+        "answered_by": "cli",
+        "seat": {"surface": "Antigravity", "site": "antigravity", "model": "gemini"},
         "cost_usd": 0.0,
     }
     base.update(kw)
-    return r.Answer(**base)
+    return ba.AudioJob(**base)
 
 
 def seg(start: float, end: float, text: str) -> dict[str, Any]:
     return {"start": start, "end": end, "text": text}
 
 
-class FakeGateway(r.Router):
-    """Scripted answers, in the order asked; records every ask it was given."""
+class FakeGateway:
+    """Scripted answers, in the order asked; records every call it was given."""
 
-    def __init__(self, answers: list[r.Answer | Exception], measure: Any = None) -> None:
-        super().__init__(self)  # type: ignore[arg-type]
+    def __init__(self, answers: list[ba.AudioJob | Exception], measure: Any = None) -> None:
         self.answers = list(answers)
-        self.asks: list[r.Ask] = []
-        self.measures: list[r.Ask] = []
+        self.asks: list[dict[str, Any]] = []
+        self.measures: list[dict[str, Any]] = []
         self._measure = measure
 
-    def measure(self, ask: r.Ask) -> r.Estimate:
-        self.measures.append(ask)
+    def measure_audio(self, url: str, start: float = 0.0, mime: str | None = None, **kw: Any):
+        self.measures.append({"url": url, "start": start, "mime": mime})
         if isinstance(self._measure, Exception):
             raise self._measure
-        return self._measure or r.Estimate(budget_usd=0.0431, estimated_cost_usd=0.0431)
+        return self._measure or ba.AudioMeasure(
+            model="gemini-3.5-flash-lite", duration_sec=100.0, tokens=3200,
+            estimated_cost_usd=0.0431, budget_usd=0.0431,
+        )
 
-    def ask(self, ask: r.Ask) -> r.Answer:
-        self.asks.append(ask)
+    def ask_audio(self, url: str, request_id: str, channel: list[str], **kw: Any) -> ba.AudioJob:
+        self.asks.append({"url": url, "request_id": request_id, "channel": channel, **kw})
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
 
-    def read(self, answer: r.Answer, wait_s: int = 45) -> r.Answer:  # pragma: no cover
+    def read_audio(self, audio_id: str, wait: int = 0) -> ba.AudioJob:  # pragma: no cover
         raise AssertionError("every scripted job here is already finished")
 
 
 class Rig:
-    def __init__(self, tmp_path: Path, answers: list, *, allow_paid: bool = True,
+    def __init__(self, tmp_path: Path, answers: list, *, allow_paid: bool = False,
                  month: tuple[bool, str] = (True, ""), measure: Any = None) -> None:
         self.gateway = FakeGateway(answers, measure)
         self.uploaded: list[str] = []
@@ -92,7 +94,7 @@ class Rig:
             dest.write_bytes(f"audio {start} {end}".encode())
 
         self.deps = at.Deps(
-            gateway=self.gateway,
+            gateway=self.gateway,  # type: ignore[arg-type]
             upload=upload,
             delete=self.deleted.append,
             allow_paid=allow_paid,
@@ -150,7 +152,7 @@ class TestPlanParts:
     def test_no_part_is_over_the_gateway_ceiling_whatever_the_length(self) -> None:
         for total in [839.9, 840.0, 841.0, 869.9, 870.0, 871.0, 1700.0, 3 * 3600.0, 7312.4]:
             spans = at.plan_parts(total)
-            assert all(end - start <= 900.0 for start, end in spans), total
+            assert all(end - start <= ba.MAX_PART_SECONDS for start, end in spans), total
             assert spans[-1][1] == pytest.approx(total)
 
     def test_a_tiny_tail_is_folded_into_the_part_before_it(self) -> None:
@@ -168,7 +170,8 @@ class TestPlanParts:
 
 class TestRequestId:
     def args(self, **over: Any) -> dict[str, Any]:
-        base = {"video_id": "vid", "attempt": 1, "start": 0.0, "end": 840.0, "digest": "ab"}
+        base = {"video_id": "vid", "attempt": 1, "start": 0.0, "end": 840.0, "digest": "ab",
+                "channel": ["cli", "web"]}
         base.update(over)
         return base
 
@@ -178,7 +181,7 @@ class TestRequestId:
     @pytest.mark.parametrize(
         "over",
         [{"start": 830.0, "end": 1670.0}, {"attempt": 2}, {"digest": "cd"},
-         {"video_id": "other"}],
+         {"channel": ["cli", "web", "api"]}, {"video_id": "other"}],
     )
     def test_anything_that_makes_it_a_different_ask_makes_a_different_id(self, over: dict) -> None:
         assert at.part_request_id(**self.args(**over)) != at.part_request_id(**self.args())
@@ -194,6 +197,94 @@ class TestRequestId:
         assert rid.startswith("audio:a1:0-840:")
 
 
+# --------------------------------------------------------------------------- the client
+
+
+class TestClientBody:
+    client = ba.BloomwinnowAudio("key")
+
+    def body(self, channel: list[str], **kw: Any) -> dict[str, Any]:
+        return self.client._audio_body(ba.audio_object("https://s/x.mp3", 840.0), channel, **kw)
+
+    def test_a_seat_ask_has_no_spend_and_names_the_start(self) -> None:
+        body = self.body(["cli", "web"], request_id="r")
+        assert body["kind"] == "audio" and body["channel"] == ["cli", "web"]
+        assert body["audio"]["start"] == 840.0 and "spend" not in body and "measure" not in body
+
+    def test_wait_is_never_sent_on_the_create(self) -> None:
+        assert "wait" not in self.body(["cli", "web", "api"], request_id="r", cap_usd=0.1)
+
+    def test_api_must_be_last(self) -> None:
+        with pytest.raises(ba.BloomwinnowAudioError, match="only last"):
+            self.body(["api", "cli"], request_id="r", cap_usd=0.1)
+
+    def test_paid_needs_a_cap_and_a_seat_ask_refuses_one(self) -> None:
+        with pytest.raises(ba.BloomwinnowAudioError, match="cap above 0"):
+            self.body(["cli", "web", "api"], request_id="r")
+        with pytest.raises(ba.BloomwinnowAudioError, match="only with api"):
+            self.body(["cli", "web"], request_id="r", cap_usd=0.1)
+        with pytest.raises(ba.BloomwinnowAudioError, match="only with api"):
+            self.body(["cli"], request_id="r", measure=True)
+
+    def test_a_cap_over_the_per_ask_ceiling_is_refused_locally(self) -> None:
+        with pytest.raises(ba.BloomwinnowAudioError, match="ceiling"):
+            self.body(["api"], request_id="r", cap_usd=15.01)
+
+    def test_measure_asks_api_alone_with_no_spend(self) -> None:
+        body = self.body(["api"], measure=True)
+        assert body["measure"] is True and "spend" not in body
+
+    def test_unknown_and_repeated_channels_are_refused(self) -> None:
+        with pytest.raises(ba.BloomwinnowAudioError):
+            self.body(["cli", "cli"], request_id="r")
+        with pytest.raises(ba.BloomwinnowAudioError):
+            self.body(["email"], request_id="r")
+
+
+class TestJobParsing:
+    def test_a_seat_answer(self) -> None:
+        parsed = ba.audio_job({
+            "status": "done", "audio_id": "aud_9", "timed": True, "schemaOk": True,
+            "answeredBy": "cli", "channel": "cli", "costUsd": 0,
+            "seat": {"surface": "Antigravity", "site": "antigravity"},
+            "segments": [{"start": 840.5, "end": 842.0, "text": "hello"}, {"text": "  "}],
+        })
+        assert parsed.finished and parsed.answered_by == "cli" and parsed.audio_id == "aud_9"
+        assert parsed.segments == [{"start": 840.5, "end": 842.0, "text": "hello"}]
+
+    def test_the_paid_answer_reads_its_model_from_answered_by(self) -> None:
+        parsed = ba.audio_job({"status": "done", "answeredBy": {"channel": "api",
+                               "model": "gemini-3.5-flash-lite"}, "costUsd": 0.0123})
+        assert parsed.answered_by == "api" and parsed.model == "gemini-3.5-flash-lite"
+        assert parsed.cost_usd == 0.0123
+
+    def test_a_running_job_is_not_finished_and_a_failed_one_is(self) -> None:
+        assert not ba.audio_job({"status": "running"}).finished
+        assert ba.audio_job({"status": "failed", "reason": "order_exhausted"}).finished
+
+    def test_a_refusal_is_kept(self) -> None:
+        parsed = ba.audio_job({"status": "failed", "reason": "refused",
+                               "refusal": {"kind": "prohibited", "detail": "no"}})
+        assert (parsed.refusal_kind, parsed.refusal_detail) == ("prohibited", "no")
+
+
+class TestPaidSwitch:
+    def db(self, data: dict | None, raises: bool = False) -> Any:
+        doc = SimpleNamespace(exists=data is not None, to_dict=lambda: data)
+
+        def get() -> Any:
+            if raises:
+                raise RuntimeError("blip")
+            return doc
+
+        return SimpleNamespace(document=lambda path: SimpleNamespace(get=get))
+
+    def test_paid_is_on_unless_exactly_false_and_closed_on_a_read_error(self) -> None:
+        assert ba.transcript_paid_allowed(self.db({})) is True
+        assert ba.transcript_paid_allowed(self.db({"transcriptPaid": False})) is False
+        assert ba.transcript_paid_allowed(self.db({"transcriptPaid": "no"})) is True
+        assert ba.transcript_paid_allowed(self.db({}, raises=True)) is False
+
 
 # ------------------------------------------------------------------------------ one part
 
@@ -202,7 +293,7 @@ class TestAskPart:
     def run(self, rig: Rig, start: float = 840.0, end: float = 1670.0) -> at.PartTranscript:
         return at.ask_part(rig.deps, rig.piece(), 1, start, end, video_id="vid", attempt=1)
 
-    def test_the_gateways_times_are_kept_as_they_came(
+    def test_a_seat_answers_free_and_the_gateways_times_are_kept_as_they_came(
         self, tmp_path: Path
     ) -> None:
         rig = Rig(tmp_path, [job(segments=[seg(840.5, 845.0, "hello there"),
@@ -210,10 +301,11 @@ class TestAskPart:
         part = self.run(rig)
         # The gateway added the part's start; it must not be added again.
         assert [s.start_seconds for s in part.segments] == [840.5, 845.0]
-        media = rig.gateway.asks[0].media
-        assert media is not None and (media.start_s, media.end_s) == (840.0, 1670.0)
-        assert part.record["answeredBy"] == "api" and part.record["model"] == MODEL
+        assert rig.gateway.asks[0]["start"] == 840.0
+        assert rig.gateway.asks[0]["channel"] == ["cli", "web"]
+        assert part.record["answeredBy"] == "cli" and part.record["seat"] == "antigravity"
         assert part.record["costUsd"] == 0.0 and part.timed
+        assert rig.gateway.measures == []  # seats only: nothing to measure
         assert rig.deleted == [rig.uploaded and f"obj/{rig.uploaded[0]}"]
 
     def test_an_answer_with_times_outside_its_part_is_a_wrong_offset_and_fails(
@@ -251,36 +343,44 @@ class TestAskPart:
         rig = Rig(tmp_path, [job(timed=None, segments=[seg(841.0, 843.0, "x y z")])])
         assert self.run(rig).timed
 
-    def test_the_ask_carries_a_cap_of_the_measure_plus_15_percent(
+    def test_paid_is_named_last_with_a_cap_of_the_measure_plus_15_percent(
         self, tmp_path: Path
     ) -> None:
-        rig = Rig(tmp_path, [job(model="gemini-3.5-flash-lite",
-                                 cost_usd=0.0205, segments=[seg(841, 842, "w")])],
+        rig = Rig(tmp_path, [job(answered_by="api", model="gemini-3.5-flash-lite",
+                                 seat={}, cost_usd=0.0205, segments=[seg(841, 842, "w")])],
                   allow_paid=True)
         part = self.run(rig)
         ask = rig.gateway.asks[0]
-        assert ask.spend.allow_paid is True
-        assert ask.spend.ceiling_usd == 0.05  # 0.0431 * 1.15 = 0.0496, up to the cent
+        assert ask["channel"] == ["cli", "web", "api"]
+        assert ask["cap_usd"] == 0.05  # 0.0431 * 1.15 = 0.0496, up to the cent
         assert rig.month_asked == [0.05]
         assert rig.spend == [(0.0205, "gemini-3.5-flash-lite", 1)]
         assert part.record["costUsd"] == 0.0205 and part.record["answeredBy"] == "api"
 
-    @pytest.mark.parametrize(
-        "over",
-        [
-            {"month": (False, "$24.99 spent of a $25.00 monthly cap")},
-            {"measure": r.RouterError("no key")},
-            {"measure": r.Estimate(budget_usd=14.0, estimated_cost_usd=14.0)},
-            {"allow_paid": False},
-        ],
-    )
-    def test_with_the_paid_route_closed_nothing_is_asked(
-        self, tmp_path: Path, over: dict[str, Any]
-    ) -> None:
-        rig = Rig(tmp_path, [], **over)
-        with pytest.raises(at.PartFailed, match="nothing may transcribe"):
-            self.run(rig)
-        assert rig.gateway.asks == [] and len(rig.deleted) == 1
+    def test_the_month_having_no_room_means_seats_only(self, tmp_path: Path) -> None:
+        rig = Rig(tmp_path, [job(segments=[seg(841, 842, "w")])], allow_paid=True,
+                  month=(False, "$24.99 spent of a $25.00 monthly cap"))
+        part = self.run(rig)
+        assert rig.gateway.asks[0]["channel"] == ["cli", "web"]
+        assert rig.gateway.asks[0].get("cap_usd") is None
+        assert "monthly cap" in part.record["paidLeg"]
+
+    def test_a_measure_that_fails_means_seats_only_not_a_failed_part(self, tmp_path: Path) -> None:
+        rig = Rig(tmp_path, [job(segments=[seg(841, 842, "w")])], allow_paid=True,
+                  measure=ba.BloomwinnowAudioError("no key"))
+        self.run(rig)
+        assert rig.gateway.asks[0]["channel"] == ["cli", "web"]
+
+    def test_a_cap_over_the_ceiling_means_seats_only(self, tmp_path: Path) -> None:
+        big = ba.AudioMeasure("m", 100.0, 1, 14.0, 14.0)
+        rig = Rig(tmp_path, [job(segments=[seg(841, 842, "w")])], allow_paid=True, measure=big)
+        self.run(rig)
+        assert rig.gateway.asks[0]["channel"] == ["cli", "web"] and rig.month_asked == []
+
+    def test_paid_not_allowed_never_measures_or_names_api(self, tmp_path: Path) -> None:
+        rig = Rig(tmp_path, [job(segments=[seg(841, 842, "w")])], allow_paid=False)
+        self.run(rig)
+        assert rig.gateway.measures == [] and "api" not in rig.gateway.asks[0]["channel"]
 
     def test_a_content_refusal_fails_typed_with_the_refusal_kept_and_no_paid_option(
         self, tmp_path: Path
@@ -293,30 +393,31 @@ class TestAskPart:
         assert caught.value.reason == "transcription_refused"
         assert caught.value.refusal == {"kind": "prohibited", "detail": "Google refused"}
         assert caught.value.paid_option is None
-        assert len(rig.gateway.asks) == 1  # nothing was re-asked
+        assert len(rig.gateway.asks) == 1  # nothing was re-asked on another channel
 
-    def test_a_failure_is_retryable_and_carries_the_paid_option(
+    def test_every_seat_failing_is_retryable_and_carries_the_paid_option(
         self, tmp_path: Path
     ) -> None:
         option = {"estimatedCostUsd": 0.04, "wouldPass": True}
-        failed = job(status="failed", reason="timeout", segments=[], paid_option=option)
+        failed = job(status="failed", reason="order_exhausted", segments=[], paid_option=option,
+                     passed_over=[{"site": "antigravity", "channel": "cli", "why": "deadline"}])
         rig = Rig(tmp_path, [failed])
         with pytest.raises(at.PartFailed) as caught:
             self.run(rig)
         assert caught.value.reason == "transcription_failed"
         assert caught.value.paid_option == option
-        assert "timeout" in str(caught.value)
+        assert "antigravity" in str(caught.value) and "order_exhausted" in str(caught.value)
 
     def test_a_paid_part_that_then_fails_still_records_what_it_billed(self, tmp_path: Path) -> None:
-        rig = Rig(tmp_path, [job(model="m", cost_usd=0.03,
+        rig = Rig(tmp_path, [job(answered_by="api", model="m", seat={}, cost_usd=0.03,
                                  segments=[seg(5000, 5001, "way outside")])], allow_paid=True)
         with pytest.raises(at.PartFailed):
             self.run(rig)
         assert rig.spend == [(0.03, "m", 1)]
 
     def test_the_upload_is_deleted_when_the_ask_raises(self, tmp_path: Path) -> None:
-        rig = Rig(tmp_path, [r.RouterError("expired_link")])
-        with pytest.raises(r.RouterError):
+        rig = Rig(tmp_path, [ba.BloomwinnowAudioError("expired_link")])
+        with pytest.raises(ba.BloomwinnowAudioError):
             self.run(rig)
         assert len(rig.deleted) == 1
 
@@ -343,7 +444,7 @@ class TestSeams:
         assert seams[0]["method"] == "text" and seams[0]["matchedWords"] >= at.MIN_MATCH_WORDS
 
     @pytest.mark.parametrize("a_per,b_per", [(3, 11), (12, 2), (20, 20), (1, 1)])
-    def test_whatever_the_two_segmentations(self, a_per: int, b_per: int) -> None:
+    def test_whatever_the_two_seats_segmentation(self, a_per: int, b_per: int) -> None:
         merged, _ = at.merge_parts(two_parts(a_per, b_per))
         assert text_of(merged) == TRUTH[:220]
 
@@ -352,7 +453,7 @@ class TestSeams:
         starts = [s.start_seconds for s in merged]
         assert starts == sorted(starts)
 
-    def test_a_word_one_part_heard_differently_costs_at_most_that_word(self) -> None:
+    def test_a_word_one_seat_heard_differently_costs_at_most_that_word(self) -> None:
         b = list(TRUTH[100:220])
         b[8] = "different"  # at 54 s, inside the overlap
         merged, seams = at.merge_parts(two_parts(b_words=b))
@@ -439,11 +540,11 @@ class TestTranscribe:
             workdir=rig.tmp, **kw,
         )
 
-    def three_part_answers(self) -> list[r.Answer]:
+    def three_part_answers(self) -> list[ba.AudioJob]:
         spans = at.plan_parts(1872.7)
         words = [f"u{i}z" for i in range(4000)]
         out = []
-        models = ["a", "b", "a"]
+        seats = ["antigravity", "hermes", "antigravity"]
         for i, (start, end) in enumerate(spans):
             first = int(start * 2)
             last = int(end * 2)
@@ -451,7 +552,8 @@ class TestTranscribe:
             segs = [seg(start + j * 4.0, min(start + j * 4.0 + 4.0, end),
                        " ".join(part[j * 8 : j * 8 + 8]))
                     for j in range((len(part) + 7) // 8)]
-            out.append(job(handle=f"gen-{i}", segments=segs, model=models[i], cost_usd=0.01))
+            out.append(job(audio_id=f"aud_{i}", segments=segs,
+                           seat={"site": seats[i], "surface": seats[i].title()}))
         self.words = words
         return out
 
@@ -459,21 +561,31 @@ class TestTranscribe:
         rig = Rig(tmp_path, self.three_part_answers())
         result = self.run(rig, 1872.7, language="en")
         assert len(rig.gateway.asks) == 3
-        assert [a.media.start_s for a in rig.gateway.asks] == [s for s, _ in at.plan_parts(1872.7)]
+        assert [a["start"] for a in rig.gateway.asks] == [s for s, _ in at.plan_parts(1872.7)]
         assert text_of(result.segments) == self.words[: int(1872.7 * 2)]
-        assert result.source == "audio_transcript" and result.language == "en"
+        assert result.source == "bloomwinnow_audio" and result.language == "en"
         assert "whisper" not in result.source and "whisper" not in (result.detail or "").lower()
-        assert "a x2" in result.detail and "b" in result.detail
+        assert "antigravity x2" in result.detail and "hermes" in result.detail
 
     def test_each_part_records_who_answered_and_what_it_cost(self, tmp_path: Path) -> None:
         rig = Rig(tmp_path, self.three_part_answers())
         result = self.run(rig, 1872.7)
         parts = result.transcription["parts"]
-        assert [p["model"] for p in parts] == ["a", "b", "a"]
-        assert [p["costUsd"] for p in parts] == [0.01, 0.01, 0.01]
-        assert result.transcription["paid"] is True and result.transcription["costUsd"] == 0.03
+        assert [p["seat"] for p in parts] == ["antigravity", "hermes", "antigravity"]
+        assert [p["costUsd"] for p in parts] == [0.0, 0.0, 0.0]
+        assert result.transcription["paid"] is False and result.transcription["costUsd"] == 0.0
         assert [s["method"] for s in result.transcription["seams"]] == ["text", "text"]
-        assert result.as_dict()["transcription"]["parts"][1]["jobId"] == "gen-1"
+        assert result.as_dict()["transcription"]["parts"][1]["jobId"] == "aud_1"
+
+    def test_a_paid_part_is_in_the_label_and_the_total(self, tmp_path: Path) -> None:
+        answers = [job(segments=[seg(1, 5, "one two three four five six")]),]
+        rig = Rig(tmp_path, [job(answered_by="api", model="gemini-3.5-flash-lite", seat={},
+                                 cost_usd=0.0123, segments=[seg(1, 5, "one two three")])],
+                  allow_paid=True)
+        del answers
+        result = self.run(rig, 100.0)
+        assert result.transcription["paid"] and result.transcription["costUsd"] == 0.0123
+        assert "paid gemini-3.5-flash-lite" in result.detail
 
     def test_the_hallucination_filter_runs_on_the_result(self, tmp_path: Path) -> None:
         loop = " ".join(["thank you so much"] * 8)
@@ -494,17 +606,17 @@ class TestTranscribe:
         rig = Rig(tmp_path, [job(segments=[], timed=False)])
         result = self.run(rig, 100.0)
         assert result.source == "none_no_speech" and result.segments == []
-        assert "model's reading" in result.validation.checks[0].detail
-        assert result.transcription["parts"][0]["model"] == MODEL
+        assert "seat's reading" in result.validation.checks[0].detail
+        assert result.transcription["parts"][0]["seat"] == "antigravity"
         assert result.transcription["untimedParts"] == []
 
     def test_a_failing_part_fails_the_transcript_and_keeps_the_ones_already_billed(
         self, tmp_path: Path
     ) -> None:
         answers = [
-            job(model="m", cost_usd=0.02,
+            job(answered_by="api", model="m", seat={}, cost_usd=0.02,
                 segments=[seg(1, 5, "words here")]),
-            job(status="failed", reason="timeout", segments=[]),
+            job(status="failed", reason="order_exhausted", segments=[]),
         ]
         rig = Rig(tmp_path, answers, allow_paid=True)
         with pytest.raises(at.PartFailed) as caught:
@@ -541,12 +653,12 @@ class TestTranscriberHook:
         def transcriber(audio: Path, auto: Any, language: str | None):
             seen.append((audio.name, auto, language))
             return transcript_module.Transcript(
-                source="audio_transcript",
+                source="bloomwinnow_audio",
                 segments=[Segment(0.0, "hello there everyone", 2.0)],
             )
 
         result = transcript_module.for_video("vid", transcriber=transcriber)
-        assert result.source == "audio_transcript"
+        assert result.source == "bloomwinnow_audio"
         assert seen == [("a.mp3", None, "en")]  # the language is the video's own, as metadata
 
     def test_without_a_transcriber_it_fails_typed_and_nothing_else_runs(
@@ -586,12 +698,14 @@ class TestTranscriberLogging:
         monkeypatch.setattr(media, "probe", lambda path: {"durationSeconds": 321.0})
         monkeypatch.setattr(at, "transcribe", lambda *a, **k: "SENTINEL")
         with caplog.at_level(logging.INFO, logger="vid2lang.audio_transcript"):
-            run = at.transcriber_for(object(), object(), object(), "vid", 1, route=lambda: None)
+            run = at.transcriber_for(object(), object(), object(), "vid", 1)
             assert "transcribing" not in caplog.text  # built, not yet used
+            # A worker with no bloomwinnow key must still serve captions-only jobs, so the
+            # collaborators (and their key check) are built when the audio is transcribed.
             assert built == []
             assert run(tmp_path / "a.mp3", None, None) == "SENTINEL"
         assert built == [1]
-        assert "vid: transcribing 321 s of audio" in caplog.text
+        assert "vid: transcribing 321 s of audio through bloomwinnow" in caplog.text
 
 
 # --------------------------------------------------- repeats: a line said twice is kept
@@ -609,7 +723,7 @@ def spoken_lines(texts: list[str], gap: float = 0.7) -> list[SimpleNamespace]:
 
 
 class TestRepeats:
-    """Kennedy says it twice. People do; a loop is three or more in a row (the manager's rule,
+    """Kennedy says it twice. People do; a loop is three or more in a row (
     2026-12-18). Whisper keeps the rule it was written with."""
 
     def kept(self, texts: list[str]) -> list[str]:
@@ -672,7 +786,7 @@ class TestAgreementCheckName:
         monkeypatch.setattr(transcript_module, "fetch_tracks", lambda *a, **k: tracks)
         monkeypatch.setattr(transcript_module, "download_audio", lambda *a, **k: tmp_path / "a.mp3")
         heard = transcript_module.Transcript(
-            source="audio_transcript", segments=[Segment(0.0, words, 6.0)])
+            source="bloomwinnow_audio", segments=[Segment(0.0, words, 6.0)])
         result = transcript_module.for_video("vid", transcriber=lambda a, auto, lang: heard)
         names = [c.name for c in result.validation.checks]
         assert "audio_agreement" in names and "whisper_agreement" not in names
@@ -714,7 +828,7 @@ class TestAttemptToken:
         retry = tasks.audio_attempt_token(self.task("taskBBBB", 1))
         again = tasks.audio_attempt_token(self.task("taskAAAA", 2))
         ids = {
-            at.part_request_id("vid", token, 0.0, 300.0, "dg")
+            at.part_request_id("vid", token, 0.0, 300.0, "dg", ["cli", "web"])
             for token in (first, retry, again)
         }
         assert len(ids) == 3
@@ -725,7 +839,7 @@ class TestAttemptToken:
         assert tasks.audio_attempt_token(self.task("t", 0)) == tasks.audio_attempt_token(
             self.task("t", 1))
         assert len(at.part_request_id("v" * 40, tasks.audio_attempt_token(
-            self.task("x" * 20, 3)), 0.0, 870.0, "d")) <= 128
+            self.task("x" * 20, 3)), 0.0, 870.0, "d", ["cli", "web", "api"])) <= 128
 
     def test_the_transcript_task_hands_the_audio_route_that_token(
         self, monkeypatch: pytest.MonkeyPatch
@@ -788,7 +902,7 @@ class TestRetryDoesNotDemote:
         return written, doc
 
     @pytest.mark.parametrize(
-        "stored", ["audio_transcript", "whisper_large_v3", "youtube_manual", "none_no_speech"]
+        "stored", ["bloomwinnow_audio", "whisper_large_v3", "youtube_manual", "none_no_speech"]
     )
     def test_a_costly_stored_transcript_is_not_overwritten(
         self, stored: str, monkeypatch: pytest.MonkeyPatch
@@ -823,10 +937,10 @@ class TestForUpload:
 
         def transcriber(audio: Path, auto: Any, language: str | None):
             seen.append((audio.name, auto, language))
-            return transcript_module.Transcript(source="audio_transcript", segments=[])
+            return transcript_module.Transcript(source="bloomwinnow_audio", segments=[])
 
         result = transcript_module.for_upload("up", tmp_path / "f.mp4", transcriber=transcriber)
-        assert result.source == "audio_transcript"
+        assert result.source == "bloomwinnow_audio"
         assert seen == [("a.mp3", None, None)]
 
     def test_without_a_transcriber_it_fails_typed(

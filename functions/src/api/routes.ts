@@ -397,12 +397,6 @@ route('GET', '/search', async ({ caller, query }) => {
   }
 }, { scope: 'reports:read' });
 
-/**
- * The captions pair, for V-tour. The contract is `docs/CAPTIONS-API.md`.
- *
- * The decisions live in `lib/captions.ts` so they can be tested without an emulator; what is
- * here is the plumbing and the two refusals the contract is specific about.
- */
 
 /** `lang` is a check that caller and account agree, not an instruction. */
 async function requireSupportedLang(lang: string | undefined): Promise<string> {
@@ -423,19 +417,6 @@ async function requireSupportedLang(lang: string | undefined): Promise<string> {
   return configured;
 }
 
-/**
- * Whether a transcript task for this video is waiting or being worked.
- *
- * Read from the queue, because the video document cannot answer it: the worker sets
- * `transcriptStatus: 'pending'` when it **claims** a task, not when one is created. Between a
- * `POST` and that claim the video still carries whatever transcript it had, so a state
- * derived from the document alone would report `not_found` while the work it had just
- * started sat in the queue — and V-tour would submit again on its next poll.
- *
- * A single-field equality within a collection is automatically indexed, so this needs no
- * declared index; the type and status are filtered here because a video accumulates a
- * handful of tasks, never a page of them.
- */
 async function liveTranscriptTask(videoId: string): Promise<{ live: boolean; claimed: boolean }> {
   const snapshot = await db.collection(COLLECTIONS.tasks).where('videoId', '==', videoId).get();
   let live = false;
@@ -577,24 +558,10 @@ route('POST', '/captions', async ({ caller, body }) => {
     claimed: task.claimed,
   });
 
-  /**
-   * Idempotent — except for a transcript that is not captions.
-   *
-   * A video holding only `gemini_nonverbatim` reads `ready`, and returning "already done"
-   * for it would leave V-tour polling forever against a paraphrase it must never be shown.
-   * `captionsState` reports that as `not_found`, which is what makes this start real work.
-   */
   if (state.kind !== 'not_found') {
     return new ApiResult(await captionsBody(videoId, lang, video, state, {}), 200);
   }
 
-  /**
-   * **This check and the create below are not atomic.** Two POSTs for the same video landing
-   * together can each see `not_found` and each start a job. Accepted for v1: V-tour submits
-   * distinct videos when a tour is built, so the collision needs two callers asking for the
-   * same video at the same moment. Anything relying on one-job-per-video must not assume
-   * this guarantees it.
-   */
 
   const { createJobForCaller } = await import('../callable/createJob.js');
   await createJobForCaller(caller.uid, {
@@ -660,16 +627,6 @@ route('GET', '/videos/{videoId}/captions', async ({ caller, params, query, heade
    * store" — which is the point of the ETag.
    */
   const caching: Record<string, string> = { 'Cache-Control': 'private, no-cache' };
-  /**
-   * A conditional request answered with content is not a conditional request, so a `304`
-   * carries no body at all — and still carries the `ETag`, because a cache told
-   * "unchanged" with no key has nothing to revalidate against next time.
-   *
-   * `conditionalMatches` reads both `If-None-Match` and `?ifNoneMatch=`. **The query form is
-   * the one that works through Firebase Hosting**, which drops the header on the rewrite hop
-   * to a Function — so V-tour, which reaches this API that way, must use it. The header is
-   * read too, for a direct call and because it is the correct thing to send.
-   */
   if (version && conditionalMatches(version, { headers, query })) {
     return new ApiResult(undefined, 304, { ...caching, ETag: etagFor(version) });
   }

@@ -3,9 +3,12 @@ import { COVERAGE_WARNING_THRESHOLD, transcriptSourceLabel } from '../types/tran
 import type { Transcript, TranscriptSegment } from '../types/transcript.js';
 import type { StoredAnalysisResult } from '../types/analysis.js';
 import type {
+  StoredAnalysisPart,
   StoredEyesResult,
   StoredEyesPartial,
+  StoredEyesWindow,
 } from '../types/eyes.js';
+import { SOUND_NOT_HEARD, SOUND_UNCHECKED, soundVerdict } from '../hearing.js';
 import { formatTimestamp, parseTimestamp } from '../types/timestamp.js';
 import { heatmapIsInformative, heatmapPeaks, sparkline } from '../types/heatmap.js';
 import { languageName } from '../language.js';
@@ -67,7 +70,7 @@ export function renderReport(report: Report, options: RenderOptions = {}): strin
         renderSummary(analysis),
         renderTopics(analysis),
         renderVisual(analysis),
-        renderStyle(analysis),
+        renderStyle(analysis, report.analysis_parts),
         renderChapters(analysis, fm.url),
       ]
     : [renderNoAnalysis(fm)];
@@ -83,7 +86,7 @@ export function renderReport(report: Report, options: RenderOptions = {}): strin
     //: Before the transcript, so a reader meets "the Seen entries stop here" before reading
     //: them, not after wondering why they thin out.
     report.eyes && report.eyes.shots.length
-      ? renderEyesPartial(report.eyes_partial, report.eyes, fm.duration_seconds)
+      ? renderEyesPartial(report.eyes_partial, report.eyes_made_from, report.eyes, fm.duration_seconds)
       : '',
     report.eyes && report.eyes.shots.length
       ? renderMergedTranscript(transcript, report.eyes, analysis, fm.url)
@@ -92,6 +95,10 @@ export function renderReport(report: Report, options: RenderOptions = {}): strin
           fm.url,
           options.markIntervalSeconds ?? TRANSCRIPT_MARK_INTERVAL_SECONDS,
         ),
+    // Directly after the Seen entries it explains, so a reader meets the provenance while the
+    // descriptions are still in view.
+    report.eyes && report.eyes.shots.length ? renderEyesProvenance(report.eyes_made_from) : '',
+    renderAnalysisProvenance(report.analysis_parts),
     renderTranslation(transcript, fm.url, options.markIntervalSeconds ?? TRANSCRIPT_MARK_INTERVAL_SECONDS),
     ...(analysis ? [renderEngineTranscript(analysis, fm.engine)] : []),
     renderProcessingNotes(report),
@@ -320,7 +327,7 @@ function renderNoAnalysis(fm: Report['front_matter']): string {
       'That means there is no summary, no topic list, no description of what is on screen, ' +
         'no note on style or production, and no chapters beyond any the uploader wrote ' +
         'themselves. The transcript below is real: it is the captions, or the audio ' +
-        'transcribed if that was asked for.',
+        'transcribed by a subscription seat if that was asked for.',
       '',
       `Running an engine over it produces those sections and costs money. This document ` +
         `stays as it is; the analysed one is stored beside it under its own name.`,
@@ -355,7 +362,73 @@ function renderVisual(analysis: StoredAnalysisResult): string {
   return section('Visual description', lines.join('\n'));
 }
 
-function renderStyle(analysis: StoredAnalysisResult): string {
+/**
+ * The "Music & sound" row, with a claim removed or cautioned when the answer could not hear.
+ *
+ * **Why the renderer and not the merge.** A guard at merge time would only reach runs analysed
+ * after it shipped; reports are re-rendered (the transcript trigger does it on every upgrade),
+ * so applying it here fixes the back catalogue on its next render too.
+ *
+ * For a long video the merged row is one range-prefixed paragraph per window, in order, from
+ * `joinRanged` — so each part's own claim is still separable and each gets its own verdict.
+ */
+function guardMusicSound(text: string, parts: StoredAnalysisPart[] | undefined): string {
+  if (!text.trim()) return text;
+  //: **A legacy run: no per-part provenance, so render as given.**
+  //:
+  //: Not "the paid URL arm". That reading is false for `mgM1`, an antigravity run written
+  //: before `analysisParts` existed, and it was right about that run only by luck — because
+  //: antigravity happens to be in the hearing table, the branch and the table agreed. About
+  //: 300 stored reports are in this state (240 paid, plus the seat-answered ones that predate
+  //: parts), and suppressing their row would wipe a claim from reports whose route does hear.
+  //:
+  //: Rendering as given is also what the data supports: no analysis has ever been made from
+  //: frames, so there is no legacy report whose row this branch wrongly keeps.
+  if (!parts || parts.length === 0) return text;
+
+  const verdicts = parts.map((part) => soundVerdict(part));
+  if (verdicts.every((v) => v === 'as-given')) return text;
+
+  if (parts.length === 1) {
+    if (verdicts[0] === 'silent') return SOUND_NOT_HEARD;
+    return `${text}\n\n_${SOUND_UNCHECKED}_`;
+  }
+
+  //: Match each paragraph to its window by the range `joinRanged` wrote, rather than by
+  //: position: a window whose claim came back empty produces no paragraph at all, and
+  //: aligning by index would then put one window's verdict on another window's text.
+  const paragraphs = text.split('\n\n');
+  const labelFor = (part: StoredAnalysisPart) =>
+    `**${formatTimestamp(part.startSeconds ?? 0)}–${formatTimestamp(part.endSeconds ?? 0)}.**`;
+  const matched = paragraphs.map((paragraph) => {
+    const index = parts.findIndex((part) => paragraph.startsWith(labelFor(part)));
+    return { paragraph, index };
+  });
+
+  if (matched.some((m) => m.index < 0)) {
+    //: A paragraph that belongs to no window means the shape changed under us. Suppress the
+    //: whole row rather than guess: an invented absence is the failure this guard exists for,
+    //: and printing a deaf window's text because the parse slipped would be exactly that.
+    return verdicts.includes('silent')
+      ? SOUND_NOT_HEARD
+      : `${text}\n\n_${SOUND_UNCHECKED}_`;
+  }
+
+  return matched
+    .map(({ paragraph, index }) => {
+      const verdict = verdicts[index]!;
+      if (verdict === 'as-given') return paragraph;
+      const label = labelFor(parts[index]!);
+      if (verdict === 'silent') return `${label} ${SOUND_NOT_HEARD}`;
+      return `${paragraph}\n\n_${SOUND_UNCHECKED}_`;
+    })
+    .join('\n\n');
+}
+
+function renderStyle(
+  analysis: StoredAnalysisResult,
+  parts?: StoredAnalysisPart[],
+): string {
   const s = analysis.style_production;
   const rows: [string, string][] = [
     ['Format', s.format],
@@ -363,7 +436,7 @@ function renderStyle(analysis: StoredAnalysisResult): string {
     ['Pacing', s.pacing],
     ['Editing', s.editing],
     ['Tone', s.tone],
-    ['Music & sound', s.music_sound],
+    ['Music & sound', guardMusicSound(s.music_sound, parts)],
   ];
   const body = rows
     .filter(([, value]) => value && value.trim())
@@ -751,18 +824,38 @@ function renderEngineTranscript(analysis: StoredAnalysisResult, engine: string):
 }
 
 /**
- * The words after "Transcript source:". Every source but one prints its stored name, as it always
- * has.
+ * The model named in the processing notes: **what answered, not what the paid arm would have
+ * used.**
+ *
+ * `front_matter.model` is the paid arm's model. On a seat-answered run it named
+ * `gemini-3.8-flash` three sections above a provenance block that correctly said antigravity —
+ * one report, two models, and the wrong one in the row labelled "Model".
+ */
+function modelRow(report: Report): string {
+  const parts = report.analysis_parts ?? [];
+  if (parts.length === 0) return report.front_matter.model;
+  const models = [...new Set(parts.map((p) => p.model ?? 'model not recorded'))];
+  return models.length === 1 ? models[0]! : 'several (see How this report was made)';
+}
+
+/**
+ * The words after "Transcript source:". Every source but one prints its stored name, as it
+ * always has. `bloomwinnow_audio` prints "Subscription transcription" and then who answered
+ * and what it cost, because the bare name says nothing about either: a reader of the report
+ * should know whether a seat or the paid call wrote the words, and what that came to.
  */
 export function transcriptSourceText(report: Pick<Report, 'front_matter' | 'transcript'>): string {
   const source = report.front_matter.transcript_source;
-  if (source !== 'audio_transcript') return source;
+  if (source !== 'bloomwinnow_audio') return source;
   const label = transcriptSourceLabel(source);
   const made = report.transcript.transcription;
   if (!made) return report.transcript.detail ? `${label} (${report.transcript.detail})` : label;
   const who = new Map<string, number>();
   for (const part of made.parts) {
-    const name = part.model ?? 'model not recorded';
+    const paid = part.answeredBy === 'api';
+    const name = paid
+      ? `paid call${part.model ? ` (${part.model})` : ''}`
+      : (part.seat ?? part.answeredBy ?? 'a seat');
     who.set(name, (who.get(name) ?? 0) + 1);
   }
   const answered = [...who].map(([name, n]) => `${name}${n > 1 ? ` x${n}` : ''}`).join(', ');
@@ -775,13 +868,15 @@ export function transcriptSourceText(report: Pick<Report, 'front_matter' | 'tran
 }
 
 function renderProcessingNotes(report: Report): string {
-  // The renderer's own row above says where the words came from.
+  // The renderer's own row above says where the words came from. A free report also carried a
+  // stored note of the same name holding the raw enum, so the section said it twice, the
+  // second time as `bloomwinnow_audio` beneath a row that had just explained it.
   const notes = (report.processing_notes ?? []).filter(
     (n) => n.label.trim().toLowerCase() !== 'transcript source',
   );
   const rows = [
     `- Arm: ${report.front_matter.engine} (${report.front_matter.arm_variant})`,
-    `- Model: ${report.front_matter.model}`,
+    `- Model: ${modelRow(report)}`,
     `- Transcript source: ${transcriptSourceText(report)}`,
     ...renderValidation(report.transcript.validation),
     ...notes.map((n) => `- ${n.label}: ${n.value}`),
@@ -866,11 +961,49 @@ function safeParse(value: string): number | null {
 }
 
 /**
+ * How every stretch of the Seen entries was described, and by what.
+ *
+ * One line per eyes window rather than per chapter, because the windows are what was actually
+ * asked: a run can be answered by a subscription seat for the first windows and by the paid
+ * call for the rest, and chapters cross-cut them.
+ *
+ * **What this deliberately never says:**
+ *
+ * - *"made without audio"*, or anything else built on `heard`. That field is bloomwinnow's
+ *   published capability, not what was sent, and the two have been confused once already. What
+ *   can be stated is what we sent, which is the transcript clause.
+ * - *a shot count, or any comparison resting on one.* bloomwinnow reports counts are not stable
+ *   across asks, and two asks of the same seat and the same way gave 18 shots against 8 on
+ *   2026-12-16. A count measures nothing here, so a thin-looking stretch must not be made to
+ *   look like a worse seat.
+ * - *that the frames way is worse at reading on-screen text, or at following the video.* On the
+ *   one controlled comparison the frames answer caught an opening title card that the file
+ *   answer missed — the reverse of the earlier Chaplin run. Only fast motion is reliably worse,
+ *   so only fast motion is warned about.
+ *
+ * The frames warning names the two failures actually observed rather than a vague "less
+ * accurate": at 1 fps a movement that reverses was described as something appearing and
+ * something else vanishing, and four countable hops were compressed to "several jumps play out
+ * in sequence".
+ */
+export function renderEyesProvenance(windows: readonly StoredEyesWindow[] | undefined): string {
+  if (!windows || !windows.length) return '';
+
+  const rows = windows.map((window) => {
+    const span = `${formatTimestamp(window.start)}–${formatTimestamp(window.end)}`;
+    return `- **${span}** — ${describeEyesWindow(window)}`;
+  });
+
+  return section('How these descriptions were made', rows.join('\n'));
+}
+
+/**
  * Said when the visual description ends before the video does.
  *
  * Nothing at all when the run was not cut short: a notice on every report would teach readers
- * to skip it. The stop point is where the last described shot **ended**, never `windowsDone`,
- * which counts windows and says nothing about seconds.
+ * to skip it. The stop point is where the last described window **ended**, from the windows
+ * the run recorded, falling back to the last shot's end for a run that recorded none -- never
+ * from `windowsDone`, which counts windows and says nothing about seconds.
  *
  * **The cause is worded, the money is not.** The two known reasons get their own sentence,
  * because "the cap was reached" and "the spend could not be read" ask different things of the
@@ -879,13 +1012,15 @@ function safeParse(value: string): number | null {
  */
 export function renderEyesPartial(
   partial: StoredEyesPartial | undefined,
+  windows: readonly StoredEyesWindow[] | undefined,
   eyes: { shots: readonly { end: number }[] },
   durationSeconds: number,
 ): string {
   if (!partial) return '';
 
+  const lastWindowEnd = windows?.length ? Math.max(...windows.map((w) => w.end)) : 0;
   const lastShotEnd = eyes.shots.length ? Math.max(...eyes.shots.map((s) => s.end)) : 0;
-  const stoppedAt = Math.min(lastShotEnd, durationSeconds);
+  const stoppedAt = Math.min(lastWindowEnd || lastShotEnd, durationSeconds);
   const where = `Visual description stops at ${formatTimestamp(stoppedAt)} of ${formatTimestamp(durationSeconds)}`;
 
   const why =
@@ -899,4 +1034,130 @@ export function renderEyesPartial(
     'Visual description stops early',
     `${where}${why} The transcript below carries on past that point without Seen entries.`,
   );
+}
+
+/**
+ * One window's sentence. Exported for the tests that drive each shape through it.
+ *
+ * Built clause by clause so a missing field drops its clause instead of rendering a blank or a
+ * guess: an unrecorded model becomes "(model not recorded)" and never an empty pair of
+ * brackets, and an unrecorded transcript count says nothing at all.
+ */
+/**
+ * What a contact-sheet answer cannot be trusted to have got right.
+ *
+ * One constant for both provenance blocks. The pictures route and the analysis route reach
+ * this from different directions — eyes describes shots, a seat-chunked analysis describes a
+ * whole stretch — but the limitation is the same one, and two copies of a caution are two
+ * copies that drift.
+ */
+const FRAMES_CAUTION =
+  ' Movement that starts and finishes between two images may be described wrongly — a ' +
+  'movement that reverses may be read as something appearing or disappearing, and a fast ' +
+  'sequence may be summarised rather than counted.';
+
+export function describeEyesWindow(window: StoredEyesWindow): string {
+  const paid = window.answeredBy === 'api';
+
+  const by = paid
+    ? `by Gemini (${window.model ?? 'model not recorded'}) on the paid route`
+    : `by ${window.modelSurface ?? 'an unrecorded surface'} (${window.model ?? 'model not recorded'})`;
+
+  const frames = window.way === 'frames';
+  const made =
+    frames && window.fps
+      ? `Described from still images, one every ${formatInterval(window.fps)}, ${by}`
+      : frames
+        ? `Described from still images ${by}`
+        : `Described from the video itself ${by}`;
+
+  // Three stored answers, two rendered outcomes. `null` is "none was sent at all" (the paid
+  // route) and an absent field is "not recorded" — both say nothing here, because neither
+  // supports a claim about a transcript. Only `0`, an empty transcript that really was sent,
+  // earns a clause. That collapse is deliberate: it means the renderer never has to tell a
+  // stored null from a missing key, which is the one distinction storage makes awkward.
+  const lines = window.transcriptLines;
+  const sent =
+    lines === null || lines === undefined
+      ? ''
+      : lines > 0
+        ? `, with the ${lines} transcript ${lines === 1 ? 'line' : 'lines'} covering this stretch`
+        : ', with no words for this stretch';
+
+  const caution = frames ? FRAMES_CAUTION : '';
+
+  return `${made}${sent}${searchedSuffix(window.seat)}.${caution}`;
+}
+
+/** `1` fps is "one second"; `0.2` is "five seconds". Stills a second, said as the gap. */
+function formatInterval(fps: number): string {
+  const seconds = 1 / fps;
+  if (!Number.isFinite(seconds) || seconds <= 0) return 'unrecorded interval';
+  const rounded = Math.round(seconds * 10) / 10;
+  return rounded === 1 ? 'second' : `${rounded} seconds`;
+}
+
+/**
+ * How a long video's report was made, window by window.
+ *
+ * Only for a run that was actually walked in windows: a single-ask report has one provenance
+ * and the processing notes already carry it. **The frames caution appears on the windows that
+ * were answered from still images and on no others** — a long video routinely gets both ways,
+ * and a caution printed over the whole report would discredit the windows that were read from
+ * the video itself.
+ */
+export function renderAnalysisProvenance(
+  parts: readonly StoredAnalysisPart[] | undefined,
+): string {
+  if (!parts || parts.length < 2) return '';
+
+  const rows = parts.map((part) => {
+    const span = `${formatTimestamp(part.startSeconds ?? 0)}–${formatTimestamp(part.endSeconds ?? 0)}`;
+    return `- **${span}** — ${describeAnalysisWindow(part)}`;
+  });
+
+  return section('How this report was made', rows.join('\n'));
+}
+
+/**
+ * A seat that ran a web search while answering.
+ *
+ * Marked because a searched answer may carry material that was never in the video. On the one
+ * job where this was traced claim by claim (chatgpt.com, 2026-12-16) nothing outside the
+ * frames and the transcript appeared — but that was checked by hand, and the reader of a
+ * report cannot check it, so the line says the search happened and makes no claim either way.
+ *
+ * Deliberately not a caution: the search is a fact about how the answer was made, like the
+ * seat and the model beside it, not a finding about the content.
+ */
+const SEARCHED_NOTE = ', and searched the web while answering';
+
+function searchedSuffix(seat: { searched?: boolean | null } | null | undefined): string {
+  return seat?.searched === true ? SEARCHED_NOTE : '';
+}
+
+/** One window's sentence. Exported for the tests that drive each shape through it. */
+export function describeAnalysisWindow(part: StoredAnalysisPart): string {
+  //: `whyPaid` is the record of our own decision to pay; `answeredBy === 'api'` is what the
+  //: gateway said. Either one means this window was not free, and a window that says nothing
+  //: about payment is not claimed as free.
+  const paid = Boolean(part.whyPaid) || part.answeredBy === 'api';
+
+  const by = paid
+    ? `by Gemini (${part.model ?? 'model not recorded'}) on the paid route`
+    : `by ${part.modelSurface ?? 'an unrecorded surface'} (${part.model ?? 'model not recorded'})`;
+
+  const frames = part.way === 'frames';
+  const made =
+    frames && part.fps
+      ? `Analysed from still images, one every ${formatInterval(part.fps)}, ${by}`
+      : frames
+        ? `Analysed from still images ${by}`
+        : `Analysed from the video itself ${by}`;
+
+  //: Said plainly, because "2 of 3 parts" in the notes does not tell a reader *which* part was
+  //: bought, and the paid windows are the ones whose cost someone may want to account for.
+  const why = part.whyPaid ? ` No subscription seat took this window: ${part.whyPaid}.` : '';
+
+  return `${made}${searchedSuffix(part.seat)}.${why}${frames ? FRAMES_CAUTION : ''}`;
 }

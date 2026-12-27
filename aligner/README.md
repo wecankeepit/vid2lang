@@ -1,6 +1,6 @@
 # vid2lang forced aligner
 
-A Cloud Run **job** that recovers word times for a model's transcript by aligning it to audio we
+A Cloud Run **job** that recovers word times for a seat's transcript by aligning it to audio we
 already hold. Design, costs and the licence trail: [`../docs/ALIGNER.md`](../docs/ALIGNER.md).
 
 ```
@@ -10,7 +10,7 @@ words.py      token spans -> words, or characters for zh/ja/ko
 score.py      the paraphrase check: per-script floors, fraction below the floor
 degrade.py    the paraphrase population for calibration, mechanically produced
 engine.py     THE ONLY SEAM A TEST CANNOT CROSS: real weights load here
-gcs.py        the audio object the transcription ask already uploaded; manifest in, result out
+gcs.py        the audio object the seat ask already uploaded; manifest in, result out
 job.py        one execution per video, not per part
 deploy/       the job spec, asserted by tests/test_deploy.py
 ```

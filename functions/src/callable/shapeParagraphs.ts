@@ -5,8 +5,10 @@ import { logger } from 'firebase-functions';
 import { GoogleGenAI } from '@google/genai';
 import { requireAllowlisted } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
-import { GEMINI_API_KEY } from '../lib/secrets.js';
+import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
+import { ceilingLog, requestIdFor, textAsksEnabled } from '../lib/bloomwinnow.js';
+import { askTextAndWait } from '../lib/inference/router.js';
 
 /**
  * Paragraph breaks for the prose view of an agentic transcript.
@@ -46,7 +48,14 @@ Return the indices at which a new paragraph begins. The first paragraph always b
 Return only JSON: {"starts":[0,4,9]}`;
 }
 
-/** The answer's indices, validated. */
+/**
+ * The answer's indices, validated.
+ *
+ * Lifted out so the Gemini path and the bloomwinnow path are checked by the same code.
+ * bloomwinnow's own schema check is looser than Gemini's — it covers a subset of JSON Schema
+ * and never retries (§15.19 A) — so this is the validation that matters, and it is the same
+ * one that already stood behind Gemini's stricter `response_format`.
+ */
 function startsFrom(raw: string, lineCount: number): number[] {
   const cleaned = raw
     .trim()
@@ -62,16 +71,25 @@ function startsFrom(raw: string, lineCount: number): number[] {
     .sort((a, b) => a - b);
 }
 
+/**
+ * How long this call may wait on the gateway.
+ *
+ * Short of the function's own 600 s so the deadline is reached inside the callable rather
+ * than by the platform killing it: giving up here lands on the one-paragraph fallback, while
+ * being killed gives the reader an error where the transcript should be.
+ */
+const GATEWAY_DEADLINE_MS = 570_000;
+
 export const shapeParagraphs = onCall<
   { text?: string; mode?: string },
   Promise<{ starts: number[] }>
 >(
-    // The page shows the unshaped transcript while it waits — exactly what it shows when
-    // shaping fails — and the answer is cached by content hash, so the wait happens once per
-    // transcript, not once per reader. The client's own callable timeout matches
-    // (`apps/web/src/lib/callables.ts`); a shorter one there would abandon a call the function
-    // is still paying for.
-  { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY], timeoutSeconds: 600 },
+    // 600 s because bloomwinnow's CLI programs answer in minutes, not seconds. The page shows
+  // the unshaped transcript while it waits — exactly what it shows when shaping fails — and
+  // the answer is cached by content hash, so the wait happens once per transcript, not once
+  // per reader. The client's own callable timeout matches (`apps/web/src/lib/callables.ts`);
+  // a shorter one there would abandon a call the function is still paying for.
+  { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY], timeoutSeconds: 600 },
   async (request) => {
     await requireAllowlisted(request);
 
@@ -98,17 +116,50 @@ export const shapeParagraphs = onCall<
     }
 
     try {
-      const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-      const interaction = await client.interactions.create({
-        model: MODEL,
-        input: [{ type: 'text', text: prompt(lines.length, mode, numbered) }],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: SHAPE_SCHEMA,
-        },
-      });
-      const raw = String(interaction.output_text ?? '');
+      let raw: string;
+      if (await textAsksEnabled()) {
+        // `hash` is already sha256(mode + numbered) for the cache, so the requestId that
+        // makes a repeat idempotent costs nothing extra: the same view asks once.
+        const answer = await askTextAndWait(
+          {
+            prompt: prompt(lines.length, mode, numbered),
+            requestId: requestIdFor('shape', hash),
+            urgency: 'interactive',
+            outputSchema: SHAPE_SCHEMA as unknown as Record<string, unknown>,
+          },
+          GATEWAY_DEADLINE_MS,
+        );
+        if (!answer.answer) {
+          // Held, unavailable, or still running. One paragraph beats no transcript, and
+          // nothing is cached, so a later reader asks again.
+          logger.info('no paragraph shape from bloomwinnow; one paragraph', {
+            held: Boolean(answer.held),
+            unavailable: Boolean(answer.unavailable),
+            pending: Boolean(answer.pending),
+            entries: lines.length,
+            ...ceilingLog(answer),
+          });
+          return { starts: [0] };
+        }
+        if (answer.schemaOk === false) {
+          logger.info('bloomwinnow reported a schema mismatch; validating anyway', {
+            errors: answer.schemaErrors?.slice(0, 3),
+          });
+        }
+        raw = answer.answer;
+      } else {
+        const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
+        const interaction = await client.interactions.create({
+          model: MODEL,
+          input: [{ type: 'text', text: prompt(lines.length, mode, numbered) }],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: SHAPE_SCHEMA,
+          },
+        });
+        raw = String(interaction.output_text ?? '');
+      }
 
       const starts = startsFrom(raw, lines.length);
 

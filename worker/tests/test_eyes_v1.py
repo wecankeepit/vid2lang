@@ -115,7 +115,9 @@ class TestTimesAreMadeAbsoluteOnce:
         assert out.events[0]["start"] == 90.0
 
     def test_zero_is_never_pulled_back_to_the_asked_start(self):
-        """Here the caller's figure is zero, whichever side of the asked start it falls on."""
+        """The report parser takes the EARLIER of the clip start and the asked start for zero,
+        which put two seat answers a keyframe early. Here the caller's figure is zero, whichever
+        side of the asked start it falls on."""
         out = parse(answer(), clip_start=72.0)
         assert out.shots[0]["start"] == 72.0 and out.shots[0]["end"] == 84.0
 
@@ -146,22 +148,25 @@ class TestTimesAreMadeAbsoluteOnce:
         """`place_span` is `_shots_from`'s arithmetic copied out; this is what keeps the copy
         honest. The outcome and the kept span must match for the same input."""
         window = (70.0, 100.0)
-        for s in (0, 1, 5, 29, 29.9, 30, 31, 40, -3):
-            for length in (0, 0.1, 0.2, 1, 12, 40):
-                e = s + length
-                shot = {"start": s, "end": e, "visible": "v"}
-                try:
-                    res = eyes._shots_from(  # noqa: SLF001
-                        json.dumps({"shots": [shot]}), window[0], window[1], eyes.Usage()
-                    )
-                    kept = (res.shots[0]["start"], res.shots[0]["end"])
-                except EyesError:
-                    kept = None
-                a, b, outcome = place_span(s, e, window[0], *window)
-                if outcome in ("ok", "clipped"):
-                    assert kept == (round(a, 3), round(b, 3)), (s, e)
-                else:
-                    assert kept is None, (s, e, outcome)
+        for clip_start in (None, 60.0, 68.0, 70.0):
+            for s in (0, 1, 5, 29, 29.9, 30, 31, 40, -3):
+                for length in (0, 0.1, 0.2, 1, 12, 40):
+                    e = s + length
+                    shot = {"start": s, "end": e, "visible": "v"}
+                    try:
+                        res = eyes._shots_from(  # noqa: SLF001
+                            json.dumps({"shots": [shot]}),
+                            window[0], window[1], eyes.Usage(),
+                            clip_start=clip_start,
+                        )
+                        kept = (res.shots[0]["start"], res.shots[0]["end"])
+                    except EyesError:
+                        kept = None
+                    a, b, outcome = place_span(s, e, window[0], *window)
+                    if outcome in ("ok", "clipped"):
+                        assert kept == (round(a, 3), round(b, 3)), (clip_start, s, e)
+                    else:
+                        assert kept is None, (clip_start, s, e, outcome)
 
 
 class TestAJudgementIsHeldToItsPairing:
@@ -356,17 +361,17 @@ class TestTimeBasis:
     @pytest.mark.parametrize(
         ("stated", "way", "fps", "exact", "basis", "precision"),
         [
-            ("clock", "file", None, True, "model_read_clock", 1),
-            ("clock", None, None, True, "model_read_clock", 1),  # the paid file read
+            ("clock", "file", None, True, "seat_read_clock", 1),
+            ("clock", None, None, True, "seat_read_clock", 1),  # the paid file read
             ("clock", "frames", 1.0, True, "frame_index", 1),  # a clock claim on stills
             ("clock", "frames", 0.5, True, "frame_index", None),
             ("clock", "frames", None, True, "frame_index", None),
-            ("frame_count", "file", None, True, "model_read_clock", 1),
+            ("frame_count", "file", None, True, "seat_read_clock", 1),
             ("frame_count", "frames", 1.0, True, "frame_index", 1),
             ("shot_boundary", "file", None, True, "shot_boundary", 1),
             ("transcript_line", "file", None, True, "transcript_line", 1),
             ("order_only", "file", None, True, "order_only", None),
-            ("clock", "file", None, False, "model_read_clock", None),
+            ("clock", "file", None, False, "seat_read_clock", None),
             ("shot_boundary", "file", None, False, "shot_boundary", None),
             ("wibble", "file", None, True, "order_only", None),
             (None, "file", None, True, "order_only", None),
@@ -604,7 +609,7 @@ class TestBeatGrain:
         assert beat.events[0]["time"] == {"basis": "order_only", "precisionSeconds": None}
         assert beat.on_screen_text[0]["time"]["basis"] == "order_only"
         shot = parse(self.beats(), grain="shot", clip_start=70.0)
-        assert shot.events[0]["time"]["basis"] == "model_read_clock"
+        assert shot.events[0]["time"]["basis"] == "seat_read_clock"
 
     def test_the_warning_says_so(self):
         assert "grain_order_only" in [w["code"] for w in parse(answer(), grain="beat").warnings]

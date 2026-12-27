@@ -36,16 +36,27 @@ const UNREADABLE_STOP = {
   wouldAddUsd: 1.9,
 };
 
-function stoppedReport(partial: unknown, lastShotEnd = 1493) {
+/** Five 300 s windows of a one-hour video, as the run documents them. */
+const WINDOWS = [0, 300, 600, 900, 1200].map((start) => ({
+  start,
+  end: start + 300,
+  way: 'file',
+  answeredBy: 'api',
+  answeredFree: false,
+  model: 'gemini-4-neon',
+}));
+
+function stoppedReport(partial: unknown, windows: unknown = WINDOWS) {
   const base = sampleReport();
   return sampleReport({
     front_matter: { ...base.front_matter, duration_seconds: 3600, engine: 'agentic' },
     eyes: {
       shots: [
         { start: 0, end: 600, visible: 'A stage.', on_screen_text: [] },
-        { start: 1200, end: lastShotEnd, visible: 'A slide.', on_screen_text: [] },
+        { start: 1200, end: 1493, visible: 'A slide.', on_screen_text: [] },
       ],
     },
+    eyes_made_from: windows as never,
     eyes_partial: partial as never,
   });
 }
@@ -62,20 +73,20 @@ describe('a report whose visual description was cut short', () => {
     const text = notice(renderReport(stoppedReport(CAP_STOP)));
     assert.match(
       text,
-      /Visual description stops at 00:24:53 of 01:00:00: this month's spending cap was reached\./,
+      /Visual description stops at 00:25:00 of 01:00:00: this month's spending cap was reached\./,
     );
   });
 
   test('a spend that could not be read gets its own sentence, not the cap one', () => {
     const text = notice(renderReport(stoppedReport(UNREADABLE_STOP)));
-    assert.match(text, /Visual description stops at 00:24:53 of 01:00:00: /);
+    assert.match(text, /Visual description stops at 00:25:00 of 01:00:00: /);
     assert.match(text, /could not be checked/);
     assert.doesNotMatch(text, /cap was reached/, 'it must not claim a cap it never read');
   });
 
   test('a reason this reader has not heard of still says where it stops, and claims nothing', () => {
     const text = notice(renderReport(stoppedReport({ ...CAP_STOP, reason: 'some_future_reason' })));
-    assert.match(text, /Visual description stops at 00:24:53 of 01:00:00\./);
+    assert.match(text, /Visual description stops at 00:25:00 of 01:00:00\./);
     assert.doesNotMatch(text, /cap|spending|checked/);
   });
 
@@ -95,8 +106,19 @@ describe('a report whose visual description was cut short', () => {
     );
   });
 
+  test('takes the stop point from where the last window ended, not where the last shot did', () => {
+    // The last shot ends at 1493 s, the last window at 1500 s: the video was described to 25:00.
+    assert.match(notice(renderReport(stoppedReport(CAP_STOP))), /00:25:00/);
+    assert.doesNotMatch(notice(renderReport(stoppedReport(CAP_STOP))), /00:24:53/);
+  });
+
+  test('falls back to the last shot when the run recorded no windows', () => {
+    assert.match(notice(renderReport(stoppedReport(CAP_STOP, []))), /stops at 00:24:53 of 01:00:00/);
+  });
+
   test('never names a time past the end of the video', () => {
-    assert.match(notice(renderReport(stoppedReport(CAP_STOP, 99999))), /stops at 01:00:00 of 01:00:00/);
+    const past = [{ ...WINDOWS[4]!, end: 99999 }];
+    assert.match(notice(renderReport(stoppedReport(CAP_STOP, past))), /stops at 01:00:00 of 01:00:00/);
   });
 
   test('is carried by the Report schema, not stripped on the way through it', () => {

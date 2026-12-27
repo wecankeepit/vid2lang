@@ -2,8 +2,10 @@ import { z } from 'zod';
 import { Heatmap } from './heatmap.js';
 import { StoredAnalysisResult } from './analysis.js';
 import {
+  StoredAnalysisPart,
   StoredEyesPartial,
   StoredEyesResult,
+  StoredEyesWindow,
 } from './eyes.js';
 import { Transcript, TranscriptSource } from './transcript.js';
 
@@ -19,14 +21,6 @@ import { Transcript, TranscriptSource } from './transcript.js';
 export const Engine = z.enum(['gemini', 'twelvelabs']);
 export type Engine = z.infer<typeof Engine>;
 
-/**
- * Engines retired from new work, and the reason, for a caller who asks for one.
- *
- * **Retiring is not deleting.** Its reports still render, still read, and the compare view
- * still puts one beside a Gemini report, which is the whole reason the September calibration
- * is worth anything. The worker's `twelvelabs_analyze` handler stays in place and dormant
- * (claimable only under `--drain`). Only the creation of *new* Twelve Labs work stops.
- */
 export const RETIRED_ENGINES: Readonly<Record<string, string>> = Object.freeze({
   twelvelabs: 'Twelve Labs is retired and no longer runs new analyses.',
 });
@@ -239,10 +233,20 @@ export const Report = z.object({
    */
   eyes: StoredEyesResult.optional(),
   /**
+   * What each eyes window's description was made from (Step C).
+   *
+   * Separate from `eyes` because it is provenance, not content: the shots are what the reader
+   * reads, and this is how they came to exist. Absent on every report written before the
+   * worker recorded it, for which the renderer says nothing rather than guessing.
+   */
+  eyes_made_from: z.array(StoredEyesWindow).optional(),
+  /**
    * Present only when the eyes transcript stops before the end of the video because the
    * monthly spending cap ended it. Absent means the whole video was described.
    */
   eyes_partial: StoredEyesPartial.optional(),
+  /** One entry per window, when a long video was analysed window by window on the seats. */
+  analysis_parts: z.array(StoredAnalysisPart).optional(),
   transcript: Transcript,
   /**
    * The platform's own description, shown verbatim above the summary.

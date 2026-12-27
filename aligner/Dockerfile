@@ -1,7 +1,7 @@
 # The forced aligner, as a Cloud Run job.
 #
-# Built on the slim Python image with ffmpeg from apt, because the audio is whatever the
-# transcription ask uploaded and ffmpeg is already what produced it. The model is COPIED IN, not downloaded at boot:
+# Built on the slim Python image with ffmpeg from apt, because the audio is whatever the seat ask
+# uploaded and ffmpeg is already what produced it. The model is COPIED IN, not downloaded at boot:
 # a boot-time fetch turns every cold start into a network call and makes the job depend on
 # Hugging Face being up.
 #

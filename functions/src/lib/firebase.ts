@@ -5,6 +5,14 @@ import { getStorage, type Storage } from 'firebase-admin/storage';
 /**
  * A test process may not hold a handle to the real project.
  *
+ * `initializeApp()` with no arguments resolves the ambient project, which on this machine is
+ * the live `vid2lang` — so importing this module from a test run outside the emulator hands
+ * that test production Firestore and production Storage. That is not hypothetical: on
+ * 2026-12-15 at 15:15:25Z, `npx tsx --test test/bloomwinnow.test.ts` run directly rather than
+ * through `npm test` created `bloomwinnowAsks/2026-12-15` in production and incremented it
+ * eight times, four hours before the key it was counting asks against existed. The counter
+ * was harmless. The same import gives a test the reports, the runs and the allowlist.
+ *
  * The signal is `NODE_TEST_CONTEXT`, which `node --test` sets in every test child process and
  * nothing else sets — not a deployed function, not a script, not the emulator itself. The
  * check is therefore "a test, without an emulator", not "not production": a guard that tried

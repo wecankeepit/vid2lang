@@ -98,7 +98,7 @@ class Setup:
             run_id="run1",
             sleep=self.slept.append,
         )
-        self.router = r.Router(self.backend)
+        self.router = r.Router({"openrouter": self.backend}, route="openrouter")
 
     def _key(self) -> Secret | None:
         self.key_calls += 1
@@ -198,7 +198,7 @@ class TestAnAskWithNoRowInTheTable:
         backend = ro.OpenRouterBackend(
             key=key, ledger=SpendLedger(FakeDb(), UID), cap_usd=10, models={}
         )
-        answer = r.Router(backend).ask(text_ask())
+        answer = r.Router({"openrouter": backend}, route="openrouter").ask(text_ask())
         assert (answer.status, answer.reason) == (r.STATUS_FAILED, "no_model")
         assert answer.declined and "no OpenRouter model is set" in (answer.error or "")
         assert net.sent == [] and opened == [], "no request, and the key was not even opened"
@@ -247,7 +247,7 @@ class TestATextAsk:
         assert answer.usage == {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
         by = answer.answered_by
         assert (by.tier, by.channel, by.model) == (r.TIER_PAID, "api", "acme/text-1")
-        assert answer.handle is None
+        assert answer.free is False and answer.handle is None
 
     def test_text_that_is_not_json_is_schema_not_ok(self, s: Setup) -> None:
         s.ok("not json")
@@ -687,4 +687,4 @@ class TestMeasure:
             key=lambda: None, ledger=SpendLedger(FakeDb(), UID), cap_usd=1, models={}
         )
         with pytest.raises(r.RouterError, match="no OpenRouter model"):
-            r.Router(backend).measure(text_ask())
+            r.Router({"openrouter": backend}, route="openrouter").measure(text_ask())

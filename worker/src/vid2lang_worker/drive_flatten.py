@@ -290,7 +290,7 @@ def plan(reports: list[Report], remove: dict[str, str] | None = None) -> Plan:
     an argument rather than a rule for a reason worth stating. Three of these files are our
     own deploy-check uploads sitting in somebody's personal Drive, and every one of them has
     the channel `Uploads` — so `channel == "Uploads"` looks like the rule that identifies
-    them. It is not: it is the channel every file *he* uploads will also have, and a rule
+    them. It is not: it is the channel every file *the owner* uploads will also have, and a rule
     that trashed those would be a very quiet disaster. The three are litter because of where
     they came from, which is a fact about history and not about the data, so they are named
     one by one at the call site by a person who knows which is which.

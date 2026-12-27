@@ -1,21 +1,5 @@
 import { z } from 'zod';
 
-/**
- * The eyes API (step D): what is stored, what the worker is asked, and what a caller gets.
- *
- * The contract is `docs/EYES-API.md` (draft 3). This file is the interface
- * **between the two halves of the build**: Functions (the routes, the envelope, the hearing
- * guard) and the worker daemon (the model prompt, the window, the typed failures). Neither
- * half imports the other; both read and write the documents described here, and both
- * therefore need the same words for the same thing.
- *
- * The worker is Python and does not import this file. Whatever it writes is validated here
- * on read (`EyesStoredResult`, `EyesStoredWindow`), so a disagreement shows up as a typed
- * `invalid_output` failure in the response instead of as a malformed answer to the caller.
- *
- * Not in the shared package: anything that hashes (`eyesId`, `version`). The package also
- * builds for the browser, and the id and the ETag are Functions' to make.
- */
 
 export const EYES_SCHEMA_VERSION = 1;
 
@@ -40,20 +24,6 @@ export const EYES_SCHEMA_VERSION = 1;
  */
 export const EYES_REQUESTS = 'eyesRequests';
 
-/**
- * `eyesSpend/{eyesId}__{attempt}`: the paid money one attempt has spent, for the month's cap.
- *
- * **Its own collection because `fresh` and a retry reuse the `eyesId`.** Both start a new
- * attempt on the same request document, and a total kept on that document would be
- * overwritten (or reset) by the attempt that follows a billed one: the $25 pool would forget
- * money it had spent. One document per attempt makes the sum over a month a plain equality
- * query on `month`, and nothing can erase it by reusing an id.
- *
- * Written by the worker only. The month's total the cap reads is
- * `Σ runs.usage.estimatedCostUsd (existing)  +  Σ eyesSpend.paidUsd where month == 'YYYY-MM'`;
- * **the worker's own cap check must count both** or eyes spend is invisible to a cap
- * that is supposed to be one pool.
- */
 export const EYES_SPEND = 'eyesSpend';
 
 export interface EyesSpendDoc<T = unknown> {
@@ -94,6 +64,7 @@ export function eyesMonth(at: Date): string {
 /** Seconds. The worker's window is 300 s, so one window: v1 has no cross-window identity. */
 export const EYES_MIN_SPAN_SECONDS = 2;
 export const EYES_MAX_SPAN_SECONDS = 300;
+/** An overview is one whole-file ask, bound by the seat limit (400 MB / 3600 s). */
 export const EYES_MAX_OVERVIEW_SECONDS = 3600;
 /** Open (`queued` or `running`) requests one key may hold. */
 export const EYES_MAX_OPEN_PER_KEY = 4;
@@ -177,8 +148,9 @@ export const EYES_FAILURE_RETRYABLE = {
   fetch_failed: true,
   blocked_prohibited: false,
   blocked_recitation: false,
-  inference_unavailable: true,
+  seats_unavailable: true,
   spend_held: true,
+  over_cap_stopped: false,
   invalid_output: true,
   too_long_for_overview: false,
   /**
@@ -214,8 +186,10 @@ export interface EyesStoredFailure {
 export const EYES_WARNING_CODES = [
   'tail_uncovered',
   'spend_held_partway',
-  'inference_unavailable_partway',
+  'seats_unavailable_partway',
   'clipped_to_window',
+  'searched_web',
+  'sound_unchecked',
   'transcript_missing',
   'offset_inexact',
   'identity_not_offered',
@@ -226,17 +200,12 @@ export interface EyesWarning {
   code: string;
   message: string;
   window?: number;
-  /** `spend_held_partway` and `inference_unavailable_partway`: the indexes of the `windows[]` entries never asked. */
+  /** `spend_held_partway` and `seats_unavailable_partway`: the indexes of the `windows[]` entries never asked. */
   windows?: number[];
 }
 
 // ---------------------------------------------------------------- the judgement vocabulary
 
-/**
- * Every judgement call: `{ text, certainty }`, and `cannot_tell` **if and only if** the text
- * is null. The "not visible / cannot tell" marker is a full answer, and a model that
- * cannot see a mover's feet must say so rather than be graded on a plausible sentence.
- */
 export const EyesCertainty = z.enum(['clear', 'unsure', 'cannot_tell']);
 export type EyesCertainty = z.infer<typeof EyesCertainty>;
 
@@ -260,7 +229,7 @@ export type EyesFramedJudged = z.infer<typeof EyesFramedJudged>;
 // ---------------------------------------------------------------------------------- time
 
 export const EYES_TIME_BASES = [
-  'model_read_clock',
+  'seat_read_clock',
   'frame_index',
   'shot_boundary',
   'transcript_line',
@@ -384,7 +353,7 @@ export type EyesStoredOnScreenText = z.infer<typeof EyesStoredOnScreenText>;
 
 /**
  * Sound, as the worker writes it. **Every entry names its `window`**, and Functions keeps an
- * entry only when that window is credited with hearing (section 6.3): the worker is
+ * entry only when that window is credited by `soundVerdict()` (section 6.3): the worker is
  * not trusted to decide it. A worker should not ask for sound on a route that cannot be
  * credited (W7), but one that wrote it anyway is dropped here, not repaired.
  */
@@ -444,7 +413,6 @@ export const EyesStoredOverview = z.object({
     })
     .nullable()
     .optional(),
-  /** `precisionSeconds: null` in v1: part boundaries are orientation. */
   time: EyesTime,
 });
 export type EyesStoredOverview = z.infer<typeof EyesStoredOverview>;
@@ -487,33 +455,44 @@ export interface EyesPartial {
 // ---------------------------------------------------------------------------- windows
 
 /**
- * One window's provenance, as the worker stores it.
+ * One window's provenance, as the worker stores it (names follow `eyesMadeFrom` where one
+ * exists, so the worker can write it from the dict it already has).
+ *
+ * `madeFrom.seat` in the response is `modelSurface` here (null on the paid route);
+ * `madeFrom.channel` is `answeredBy`. Stored under the worker's names because those are what
+ * `soundVerdict()` reads, and the mapping is then done once, in Functions.
  */
 export const EyesStoredWindow = z.object({
   /** Absolute seconds of this window on the video's timeline. */
   start: z.number().min(0),
   end: z.number().min(0),
   status: z.enum(['done', 'failed', 'pending']),
-  route: z.enum(['paid']).nullable().optional(),
+  /** `subscription` or `paid`, by the worker's `answered_free` tests, not by the channel. */
+  route: z.enum(['subscription', 'paid']).nullable().optional(),
   /** This window's own billed figure. A floor when `billUncertain`. */
   costUsd: z.number().min(0).default(0),
   billUncertain: z.boolean().default(false),
   madeFrom: z
     .object({
-      /** `api`: the model was asked over an API with the file. */
+      /** `web` | `cli` | `api`: what answered, not what was offered (`answeredBy`). */
       answeredBy: z.string().nullable().optional(),
-      /** The service that was asked: `openrouter`. */
+      /** The surface that answered (`modelSurface`); null on the paid route. */
       modelSurface: z.string().nullable().optional(),
+      /** The reason a window was bought (`whyPaid`), as `soundVerdict` reads it. */
+      whyPaid: z.string().nullable().optional(),
       /** `file` | `frames`. **null is never read as `file`.** */
       way: z.string().nullable().optional(),
-      /** Unsaid is never shown as visual. */
+      /** What the seat reported seeing, verbatim. Unsaid is never shown as visual. */
       saw: z.string().nullable().optional(),
       fps: z.number().nullable().optional(),
+      /** The model the seat reported, never the one the ask named. */
       model: z.string().nullable().optional(),
       modelIsDefault: z.boolean().nullable().optional(),
-      /** null: none sent; 0: an empty one sent; the count otherwise. */
+      /** `null` is "did not say", not `false`. */
+      searched: z.boolean().nullable().optional(),
+      /** null: none sent (paid); 0: an empty one sent; the count otherwise. */
       transcriptLines: z.number().int().min(0).nullable().optional(),
-      /** Times were converted from this once. */
+      /** Where the clip the seat saw really began. Times were converted from this once. */
       clip: z
         .object({ startSeconds: z.number().min(0), offsetExact: z.boolean() })
         .nullable()
@@ -570,7 +549,7 @@ export interface EyesRequestDoc<T = unknown> {
   /** The content, once there is any. `null` while queued, and on a failure with no answer. */
   result: z.input<typeof EyesStoredResult> | null;
   coverage: EyesStoredCoverage | null;
-  /** Worker-originated warnings. Functions adds its own (`transcript_missing`...). */
+  /** Worker-originated warnings. Functions adds its own (`searched_web`, `sound_unchecked`...). */
   warnings: EyesWarning[];
   /** A `done` result missing a field it asked for. Absent fields never become empty lists. */
   partial: EyesPartial | null;
@@ -628,8 +607,13 @@ export interface EyesTimed {
 }
 
 export interface EyesWindowSound {
-  credit: 'credited' | 'none';
-  basis: 'paid_api_file' | 'frames' | 'not_credited';
+  credit: 'credited' | 'caution' | 'none';
+  basis:
+    | 'seat_measured_hearing_file'
+    | 'paid_api_file'
+    | 'seat_published_unmeasured'
+    | 'frames'
+    | 'seat_not_credited';
 }
 
 export interface EyesWindowOut {
@@ -637,17 +621,18 @@ export interface EyesWindowOut {
   start: number;
   end: number;
   status: 'done' | 'failed' | 'pending';
-  route: 'paid' | null;
+  route: 'subscription' | 'paid' | null;
   costUsd: number;
   billUncertain: boolean;
   madeFrom: {
     channel: string | null;
-    service: string | null;
+    seat: string | null;
     way: string | null;
     saw: string | null;
     fps: number | null;
     model: string | null;
     modelIsDefault: boolean | null;
+    searched: boolean | null;
     transcriptLines: number | null;
     clip: { startSeconds: number; offsetExact: boolean } | null;
   };
@@ -666,13 +651,14 @@ export interface EyesFailureOut {
   message: string;
   retryable: boolean;
   windows: number[];
-  /** `inference_unavailable` only. */
+  /** `seats_unavailable` only. */
   paidOption?: EyesPaidOption;
 }
 
 export interface EyesCostOut {
   usd: number;
   paidUsd: number;
+  windowsOnSubscription: number;
   windowsPaid: number;
 }
 

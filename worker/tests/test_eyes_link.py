@@ -1,4 +1,7 @@
-"""The link route is only ever a fallback for a failed download; see `eyes_range._run_request`."""
+"""The YouTube-link fallback for eyes on a worker with no seats (and its parts).
+
+The link route is only ever a fallback for a failed download; see `eyes_range._run_request`.
+"""
 
 from __future__ import annotations
 
@@ -36,6 +39,23 @@ class TestThePrompt:
         reworded = {**PROMPTS, "eyesV1User": user}
         with pytest.raises(er.RangeFailure, match="no longer says"):
             er.build_prompt(reworded, 100.0, [], True, start=70.0, absolute_times=True)
+
+
+class TestTheModelClaim:
+    def job(self, surface: str | None, model: str | None) -> Any:
+        return SimpleNamespace(
+            answered_by=r.AnsweredBy(surface=surface), model=model, route="bloomwinnow-api",
+            seat=None,
+        )
+
+    def test_openrouter_names_the_model_that_answered_not_the_one_eyes_defaults_to(self) -> None:
+        claim = er.window_claim(self.job("openrouter", "google/gemini-3.5-flash"))
+        assert claim == {"model": "google/gemini-3.5-flash", "modelSurface": "openrouter",
+                         "modelIsDefault": False}
+
+    def test_the_paid_gateway_keeps_its_old_claim(self) -> None:
+        claim = er.window_claim(self.job("api", "whatever"))
+        assert claim["model"] == er.MODEL and claim["modelSurface"] is None
 
 
 # ---------------------------------------------------------------------------- the whole route
@@ -79,7 +99,7 @@ class LinkBackend:
             answered_by=r.AnsweredBy(tier=r.TIER_PAID, surface="openrouter", channel="api",
                                      model="google/gemini-3.5-flash"),
             model="google/gemini-3.5-flash", cost_usd=0.2, cost_complete=True, ledgered=True,
-            way="file",
+            way="file", free=False,
         )
 
     def read(self, answer: r.Answer, wait_s: int) -> r.Answer:
@@ -93,11 +113,16 @@ def refused_fetch(reason: str = "fetch_failed") -> Any:
     return fetch
 
 
-def rig(backend: Any, db: Any, *, fetch: Any = None) -> Harness:
+def rig(backend: Any, db: Any, *, fetch: Any = None, seats: bool = False) -> Harness:
+    backends: dict[str, Any] = {"openrouter": backend}
+    if seats:
+        backends["bloomwinnow"] = backend
+    gateway = r.Router(backends, route="bloomwinnow" if seats else "openrouter")
     h = Harness(db, SimpleNamespace(), None)  # type: ignore[arg-type]
-    h.deps.gateway = r.Router(backend)
+    h.deps.gateway = gateway
     h.deps.prompts = PROMPTS
     h.deps.fetch_source = fetch or refused_fetch()
+    h.seats_on = False
     return h
 
 
@@ -235,6 +260,10 @@ class TestWhenTheLinkIsNotAllowed:
         backend = LinkBackend([range_answer(25.0)])
         h = rig(backend, FakeDb(paid_request()), fetch=refused_fetch("video_unavailable"))
         self.check(h, backend, "video_unavailable")
+
+    def test_with_a_seat_in_the_router_the_seats_path_is_unchanged(self) -> None:
+        backend = LinkBackend([range_answer(25.0)])
+        self.check(rig(backend, FakeDb(paid_request()), seats=True), backend)
 
 
 class TestTheOverviewThroughALink:

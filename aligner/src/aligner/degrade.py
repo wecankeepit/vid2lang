@@ -30,7 +30,7 @@ class Degradation:
 
 
 def drop_words(words: list[str], fraction: float = 0.10, seed: int = 0) -> Degradation:
-    """Delete a fraction of the words."""
+    """Delete a fraction of the words. The commonest real failure: a seat that summarised."""
     rng = random.Random(seed)
     keep = [w for w in words if rng.random() >= fraction]
     #: Never return an empty transcript: `judge` refuses those on their own account, so an

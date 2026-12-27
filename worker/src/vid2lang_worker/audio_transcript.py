@@ -1,4 +1,12 @@
-"""**Parts.** At most `PART_SECONDS` long (the gateway refuses over 900 s) and overlapping by
+"""A transcript made by asking bloomwinnow's audio route, one part at a time.
+
+The standing decisions: **no AI or ML inference runs on this machine**;
+transcription is asked of the owner's subscriptions through bloomwinnow; the last resort is paid Gemini,
+capped. This is that route's worker half. It cuts the audio into parts, asks each, joins them,
+and runs the existing rule-based hallucination filter. It does not run Whisper, the voice
+detector or any repair -- those are inference or need it (see `transcript.transcribe`).
+
+**Parts.** At most `PART_SECONDS` long (the gateway refuses over 900 s) and overlapping by
 `OVERLAP_SECONDS`, so a sentence cut by one part's edge is whole in the next. A last part that
 would be a few seconds long is folded into the one before it.
 
@@ -6,6 +14,20 @@ would be a few seconds long is folded into the one before it.
 back in absolute seconds of the original. **This module never adds the offset again**, and it
 checks every timed answer fell inside the part it asked for -- a second addition would put the
 words a part-length too late, and the check is what would show it.
+
+**Seams.** The two parts' overlap is heard twice, and two seats (or one seat twice) segment the
+same speech differently, so there is no clean cut by time alone: a segment kept from one side
+can straddle words the other side also kept. The join is by *words*: the longest run of
+identical words in the overlap, which both parts must agree on in time, and each side is cut
+after it. When no run of `MIN_MATCH_WORDS` words is found (the seats heard it differently, or
+a part came back untimed) the join falls to the middle of the overlap by time, and when a part
+has no times to cut by the two are simply joined. Each seam records which it did.
+
+**Money.** Seats first, free. The paid call is named on a part only when paid is allowed, the
+free `measure` priced it, the cap (measure + 15%) is at most the per-ask ceiling, and the month
+-- the one Gemini pool the API shares -- has room for that cap. A content refusal never goes paid
+(the gateway enforces it; here it fails typed with the refusal kept). Each paid part's bill is
+recorded the moment it is known, so a later part failing does not lose it.
 """
 
 from __future__ import annotations
@@ -23,7 +45,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import bloomwinnow_audio as ba
 from . import router as r
+from . import router_bloomwinnow
+from .bloomwinnow import request_id
+from .bloomwinnow_video import MAX_CAP_USD
 from .log import get
 from .transcript import (
     MIN_RECORDED_DROP_WORDS,
@@ -36,9 +62,7 @@ from .validation import Check, Validation, check_segment_lengths
 
 log = get("audio_transcript")
 
-SOURCE = "audio_transcript"
-
-MIME_BY_SUFFIX = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav"}
+SOURCE = "bloomwinnow_audio"
 
 #: Under the gateway's 900 s ceiling with room for the tail folded into the last part.
 PART_SECONDS = 840.0
@@ -133,14 +157,19 @@ def cut_part(source: Path, start: float, end: float, dest: Path) -> None:
 
 
 def part_request_id(
-    video_id: str, attempt: int | str, start: float, end: float, digest: str
+    video_id: str, attempt: int | str, start: float, end: float, digest: str, channel: list[str]
 ) -> str:
-    """One id per part. The span and the audio's own digest are in it, because a different cut must
-    be a new ask, and the id is cut at 128 characters, so what distinguishes comes first."""
+    """One id per part and channel. A repeat id REJOINS its first job and hands its answer back
+    free -- which is why the span, the audio's own digest and the channel are all in it: a
+    different cut, or the same part asked again with `api` added, must be a new job. The id is
+    cut at 128 characters by the gateway, so what distinguishes is first and the digest (which
+    carries the rest whole) is not last by accident of length."""
     fingerprint = hashlib.sha256(
-        json.dumps([video_id, attempt, round(start, 3), round(end, 3), digest]).encode()
+        json.dumps(
+            [video_id, attempt, round(start, 3), round(end, 3), digest, sorted(channel)]
+        ).encode()
     ).hexdigest()[:20]
-    return r.request_id("audio", f"a{attempt}", f"{start:g}-{end:g}", video_id[:24], fingerprint)
+    return request_id("audio", f"a{attempt}", f"{start:g}-{end:g}", video_id[:24], fingerprint)
 
 
 # ------------------------------------------------------------------------------ the words
@@ -205,6 +234,7 @@ class PartTranscript:
     start: float
     end: float
     segments: list[Segment]
+    #: False when the seat gave no usable times: one segment spans the whole part.
     timed: bool
     record: dict[str, Any] = field(default_factory=dict)
 
@@ -327,7 +357,8 @@ def merge_parts(parts: list[PartTranscript]) -> tuple[list[Segment], list[dict[s
 
 @dataclass
 class Deps:
-    gateway: r.Router
+    #: A `Router`, or the backend's own audio client, which is wrapped at the ask.
+    gateway: Any
     #: `(path, key) -> (object path, signed link)`.
     upload: Callable[[Path, str], tuple[str, str]]
     delete: Callable[[str], Any]
@@ -344,6 +375,11 @@ class Deps:
 def paid_cap_usd(budget_usd: float) -> float:
     """The measured budget plus 15%, rounded up to the cent (the gateway takes cents)."""
     return math.ceil(budget_usd * PAID_CAP_FACTOR * 100 - 1e-9) / 100
+
+
+def _seat_name(job: r.Answer) -> str | None:
+    seat = job.seat or {}
+    return seat.get("site") or seat.get("surface") or seat.get("model") or None
 
 
 def _to_segments(job: r.Answer, start: float, end: float) -> tuple[list[Segment], bool]:
@@ -376,7 +412,8 @@ def _to_segments(job: r.Answer, start: float, end: float) -> tuple[list[Segment]
         raise PartFailed(
             "transcription_failed",
             f"the answer's times ({low:.1f}-{high:.1f} s) fall outside the part it was asked "
-            f"for ({start:.1f}-{end:.1f} s): an offset applied twice, or a wrong clock",
+            f"for ({start:.1f}-{end:.1f} s): an offset applied twice, or a seat's clock gone "
+            "wrong",
         )
     return segments, True
 
@@ -386,13 +423,16 @@ def _typed_failure(job: r.Answer, index: int) -> PartFailed:
         x for x in (f"status {job.backend_status}", f"reason {job.reason}" if job.reason else "",
                     job.error or "") if x
     )
-    message = f"part {index}: {detail}"
-    if job.refusal_kind or job.reason == "refused":
+    seats = "; ".join(
+        f"{p.get('site') or p.get('channel')}: {str(p.get('why'))[:120]}" for p in job.passed_over
+    )
+    message = f"part {index}: {detail}" + (f" [{seats}]" if seats else "")
+    if job.refusal_kind or job.reason == ba.REASON_REFUSED:
         refusal = {"kind": job.refusal_kind, "detail": job.refusal_detail}
         return PartFailed(
             "transcription_refused",
             f"part {index}: refused on content grounds ({job.refusal_kind}): "
-            f"{job.refusal_detail or 'no detail'}"[:600],
+            f"{job.refusal_detail or 'no detail'} [{seats}]"[:600],
             part=index,
             refusal=refusal,
         )
@@ -415,15 +455,21 @@ def ask_part(
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
     object_path, url = deps.upload(path, f"{video_id}-{index}-{digest}")
     began = deps.clock()
-    router = deps.gateway
-    mime = MIME_BY_SUFFIX.get(path.suffix)
+    router = r.as_router(deps.gateway, "audio")
+    mime = ba.MIME_BY_SUFFIX.get(path.suffix)
+    #: A router with no bloomwinnow in it (the cloud worker, or a user who connected only
+    #: OpenRouter) has no seats to offer first: the one ask is the paid one, and its cap is the
+    #: user's own, checked by the backend. Everything below still holds for the seats case.
+    seats = router.backend_named(r.ROUTE_BLOOMWINNOW) is not None
     #: OpenRouter prices a part by the seconds it holds, so it needs the part's end; without it
-    #: the measure fails and the paid route is "not on offer".
+    #: the measure fails and the paid route is "not on offer". The seats path is sent exactly what
+    #: it always was (no end), which its recorded wire bodies hold.
     media = r.Media(
-        kind=r.MODALITY_AUDIO, url=url, start_s=start, end_s=end, mime=mime
+        kind=r.MODALITY_AUDIO, url=url, start_s=start, end_s=None if seats else end, mime=mime
     )
     need = r.Need(modalities_in=(r.MODALITY_AUDIO,), modality_out=r.OUT_TRANSCRIPT)
     try:
+        channel = list(ba.SEATS) if seats else []
         cap: float | None = None
         measured: r.Estimate | None = None
         paid_why = "paid not allowed"
@@ -439,38 +485,48 @@ def ask_part(
                     )
                 )
                 cap = paid_cap_usd(measured.budget_usd)
-                if cap > r.MAX_CAP_USD:
-                    paid_why = f"cap ${cap:.2f} is over the ${r.MAX_CAP_USD:.0f} ceiling"
+                if cap > MAX_CAP_USD:
+                    paid_why = f"cap ${cap:.2f} is over the ${MAX_CAP_USD:.0f} ceiling"
                     cap = None
                 else:
                     allowed, why = deps.month_allows(cap)
                     if allowed:
+                        channel = list(ba.SEATS_THEN_PAID if seats else [ba.CHANNEL_API])
                         paid_why = "ok"
                     else:
                         paid_why = why
                         cap = None
             except r.RouterError as error:
+                # A measure that cannot be had is a paid route that is not on offer, not a
+                # reason to fail a part the seats may well take.
                 paid_why = f"the free measure failed: {str(error)[:160]}"
                 cap = None
-        if cap is None:
+        if not channel:
             raise PartFailed(
                 "transcription_failed",
-                f"part {index}: nothing may transcribe this: the paid route is closed "
-                f"({paid_why})",
+                f"part {index}: nothing may transcribe this: no subscription seat is on offer "
+                f"and the paid route is closed ({paid_why})",
                 part=index,
             )
-        rid = part_request_id(video_id, attempt, start, end, digest)
-        log.info("audio part %d (%.0f-%.0f s): asking, cap $%.2f", index, start, end, cap)
+        rid = part_request_id(video_id, attempt, start, end, digest, channel)
+        log.info("audio part %d (%.0f-%.0f s): asking %s%s", index, start, end, "+".join(channel),
+                 "" if cap is None else f" cap ${cap:.2f}")
+        #: The decision above is still made in the backend's channel words, because the request
+        #: id is derived from them (a part asked again with the paid call added must be a new
+        #: job). The ask itself is generic: which capacity, in what order, and whether money.
+        paid_named = ba.CHANNEL_API in channel
         job = router.ask(
             r.Ask(
                 prompt="",
                 need=need,
-                spend=r.Spend(allow_paid=True, ceiling_usd=cap),
+                spend=r.Spend(allow_paid=paid_named, ceiling_usd=cap if paid_named else None),
                 request_id=rid,
                 media=media,
+                placement=r.Placement((r.SURFACE_PROGRAM, r.SURFACE_SITE)) if seats
+                else r.Placement(()),
             )
         )
-        log.info("audio part %d: job %s (%s)", index, job.handle, job.backend_status)
+        log.info("audio part %d: bloomwinnow job %s (%s)", index, job.handle, job.backend_status)
         deadline = deps.clock() + POLL_DEADLINE_SECONDS
         while not job.finished and job.handle and deps.clock() < deadline:
             job = router.read(job, POLL_WAIT_SECONDS)
@@ -481,8 +537,9 @@ def ask_part(
                 f"part {index} did not finish inside {POLL_DEADLINE_SECONDS // 60} minutes",
                 part=index,
             )
+        paid = job.answered_by.channel == ba.CHANNEL_API
         cost = float(job.cost_usd or 0.0)
-        if cost:
+        if paid and cost:
             # Recorded the moment it is known, before anything below can raise. When the
             # backend already wrote it to the user's own ledger the record says so
             # (`usage.ledgeredUsd`), and the owner's pot does not count it a second time.
@@ -503,17 +560,26 @@ def ask_part(
             "start": round(start, 3),
             "end": round(end, 3),
             "answeredBy": job.answered_by.channel,
-            "model": job.model,
+            "seat": _seat_name(job),
+            "model": job.model or (job.seat or {}).get("model"),
+            "mode": (job.seat or {}).get("mode"),
             "timed": timed,
             "schemaOk": job.schema_ok,
             "repaired": job.repaired,
             "segments": len(segments),
             "words": len(_words(segments)),
-            "costUsd": round(cost, 6),
+            "costUsd": round(cost, 6) if paid else 0.0,
             "jobId": job.handle,
             "requestId": rid,
             "wallSeconds": round(wall, 1),
+            "passedOver": [
+                {"site": p.get("site"), "channel": p.get("channel"),
+                 "why": str(p.get("why"))[:200]}
+                for p in job.passed_over
+            ],
+            "paidLeg": paid_why if ba.CHANNEL_API not in channel else "named",
             "measuredBudgetUsd": measured.budget_usd if measured else None,
+            # Only when it is so: the owner's parts carry no such key.
             **({"timing": "coarse"} if coarse else {}),
         }
         return PartTranscript(index, start, end, segments, timed, record)
@@ -527,10 +593,15 @@ def ask_part(
 # ------------------------------------------------------------------------- the transcript
 
 
-def model_label(records: list[dict[str, Any]]) -> str:
+def seat_label(records: list[dict[str, Any]]) -> str:
+    """`antigravity x2, hermes` -- who actually answered, in first-seen order."""
     counts: dict[str, int] = {}
     for record in records:
-        name = str(record.get("model") or record.get("answeredBy") or "a model")
+        name = (
+            f"paid {record.get('model') or 'gemini'}"
+            if record.get("answeredBy") == ba.CHANNEL_API
+            else str(record.get("seat") or record.get("answeredBy") or "a seat")
+        )
         counts[name] = counts.get(name, 0) + 1
     return ", ".join(name if n == 1 else f"{name} x{n}" for name, n in counts.items())
 
@@ -556,7 +627,7 @@ def transcribe(
         result = ask_part(deps, piece, index, start, end, video_id=video_id, attempt=attempt)
         piece.unlink(missing_ok=True)
         log.info("audio part %d answered by %s: %d words, %s, %.0f s, $%.4f", index,
-                 result.record["model"] or result.record["answeredBy"], result.record["words"],
+                 result.record["seat"] or result.record["answeredBy"], result.record["words"],
                  "timed" if result.timed else "UNTIMED", result.record["wallSeconds"],
                  result.record["costUsd"])
         results.append(result)
@@ -577,11 +648,11 @@ def transcribe(
     records = [r.record for r in results]
     cost = round(sum(float(r.get("costUsd") or 0.0) for r in records), 6)
     transcription = {
-        "via": "openrouter",
+        "via": "bloomwinnow",
         "parts": records,
         "seams": seams,
         "costUsd": cost,
-        "paid": cost > 0,
+        "paid": any(r.get("answeredBy") == ba.CHANNEL_API for r in records),
         "untimedParts": [r["index"] for r in records if not r["timed"]],
         "droppedByFilter": len(dropped),
     }
@@ -590,7 +661,7 @@ def transcribe(
         # Whole-second words are accepted (the report says so); they are not re-asked or failed.
         transcription["timing"] = "coarse"
         transcription["timingNote"] = COARSE_TIMING_NOTE
-    label = model_label(records)
+    label = seat_label(records)
     if not segments:
         return Transcript(
             source="none_no_speech",
@@ -600,8 +671,8 @@ def transcribe(
             validation=Validation(
                 manual_accepted=False,
                 checks=[Check("speech", False,
-                              f"the audio ask ({label}) returned no speech in "
-                              f"{duration:.0f} s; this is the model's reading, not a voice "
+                              f"bloomwinnow audio ({label}) returned no speech in "
+                              f"{duration:.0f} s; this is the seat's reading, not a voice "
                               "detector's")],
                 note="no speech in the audio",
             ),
@@ -620,7 +691,7 @@ def transcribe(
         source=SOURCE,
         segments=segments,
         language=language,
-        detail=f"transcribed from the audio, {len(records)} part(s): {label}; ${cost:.4f}",
+        detail=f"bloomwinnow audio, {len(records)} part(s): {label}; ${cost:.4f}",
         validation=Validation(
             manual_accepted=False,
             checks=checks,
@@ -628,7 +699,7 @@ def transcribe(
             dropped_total=len(recorded),
             long_segments=census,
             # The report prints a validation `note`; a new check name would be a new word for
-            # the shared schema to learn.
+            # the shared schema to learn. Absent for every transcript a seat made.
             note=COARSE_TIMING_NOTE if coarse_parts else None,
         ),
         transcription=transcription,
@@ -648,28 +719,46 @@ def build_deps(
     db: Any,
     storage: Any,
     video_id: str,
-    route: Callable[[], r.Router | None],
+    route: Callable[[r.Router | None], r.Router | None] | None = None,
+    billed_to_uid: str | None = None,
 ) -> Deps:
-    """The real collaborators: the gateway, our bucket, the month's ledger."""
+    """The real collaborators: the gateway, our bucket, the month's ledger.
+
+    `billed_to_uid` is the user whose own means pay for this task (None for the owner's): the
+    owner's Gemini-month verdict is not asked about it, whatever route it rides.
+
+    `route` is the task's own routing (`routing.router_for`): it takes the router this worker
+    built (None on a worker with no bloomwinnow key) and returns the one this task's user may
+    use, which is the same object for the owner and an OpenRouter-only router for someone else.
+    """
     from datetime import UTC, datetime
 
+    from . import budget
     from .tasks import delete_handoff_object
 
-    router = route()
+    router = router_bloomwinnow.audio_router(config, db)
+    if route is not None:
+        router = route(router)
     if router is None:
         raise TranscriptUnavailable(
             "transcription_failed",
             "transcription needs an inference connection, and this task has none: connect "
-            "OpenRouter first",
+            "OpenRouter first (or, on the owner's worker, a bloomwinnow key)",
         )
+    seats = router.backend_named(r.ROUTE_BLOOMWINNOW) is not None
 
     def upload(path: Path, key: str) -> tuple[str, str]:
         object_path = f"{UPLOAD_PREFIX}/audio-{video_id}/{key}{path.suffix.lower()}"
-        storage.upload_file(path, object_path, MIME_BY_SUFFIX[path.suffix.lower()])
+        storage.upload_file(path, object_path, ba.MIME_BY_SUFFIX[path.suffix.lower()])
         return object_path, storage.signed_url(object_path, hours=UPLOAD_LINK_HOURS)
 
     def month_allows(cap: float) -> tuple[bool, str]:
-        return True, "the user's own monthly cap is checked by the backend"
+        if not seats or billed_to_uid:
+            # Not the owner's pot: the backend checks this user's own monthly cap and refuses
+            # before any key is opened (or, for a user's own bloomwinnow, before the ask).
+            return True, "the user's own monthly cap is checked by the backend"
+        verdict = budget.verdict(db, "gemini", cap)
+        return verdict.allowed, verdict.reason or ""
 
     def record_spend(
         cost: float, model: str | None, index: int, ledgered: bool = False
@@ -704,7 +793,8 @@ def build_deps(
         gateway=router,
         upload=upload,
         delete=lambda path: delete_handoff_object(storage, path),
-        allow_paid=True,
+        # Without seats the paid route is the only route, and the user chose it by connecting.
+        allow_paid=ba.transcript_paid_allowed(db) if seats else True,
         month_allows=month_allows,
         record_spend=record_spend,
     )
@@ -716,9 +806,17 @@ def transcriber_for(
     storage: Any,
     video_id: str,
     attempt: int | str,
-    route: Callable[[], r.Router | None],
+    route: Callable[[r.Router | None], r.Router | None] | None = None,
+    billed_to_uid: str | None = None,
 ):
-    """A `Transcriber` (see `transcript.Transcriber`) that asks the audio route."""
+    """A `Transcriber` (see `transcript.Transcriber`) that asks the audio route.
+
+    The collaborators are built when the transcriber is CALLED, not when it is made: the task
+    makes one for every transcript, and a captions-only job never calls it, so a worker with no
+    bloomwinnow key still serves captions and fails only a job that needs the audio. The paid
+    switch is therefore read once, at the start of the transcription. The duration is read from
+    the file itself: it is what the parts are cut from.
+    """
     import tempfile
 
     from . import media as media_module
@@ -727,7 +825,7 @@ def transcriber_for(
 
     def collaborators() -> Deps:
         if not built:
-            built.append(build_deps(config, db, storage, video_id, route))
+            built.append(build_deps(config, db, storage, video_id, route, billed_to_uid))
         return built[0]
 
     def ready() -> None:
@@ -740,7 +838,7 @@ def transcriber_for(
     def transcriber(audio: Path, auto: Transcript | None, language: str | None) -> Transcript:
         deps = collaborators()
         duration = float(media_module.probe(audio)["durationSeconds"])
-        log.info("%s: transcribing %.0f s of audio", video_id, duration)
+        log.info("%s: transcribing %.0f s of audio through bloomwinnow", video_id, duration)
         with tempfile.TemporaryDirectory(prefix="vid2lang-audio-") as tmp:
             return transcribe(
                 audio,

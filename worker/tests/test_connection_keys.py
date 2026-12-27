@@ -1,6 +1,6 @@
 """Opening a user's stored connection key: the format, its refusals, and that it never leaks.
 
-The format is worker2's (`packages/shared/src/connectionKeys.ts`): a random 32-byte data key
+The format is the one in (`packages/shared/src/connectionKeys.ts`): a random 32-byte data key
 encrypts the secret with AES-256-GCM (tag last), Cloud KMS wraps the data key, and the associated
 data at both layers is `vid2lang/connection/{uid}/{name}`. The KMS call is replaced here by a
 stand-in that checks the associated data it is given, as KMS does.
@@ -41,7 +41,7 @@ class TestTheFormat:
         kms = FakeKms()
         envelope = seal(kms, "u1", "openrouter")
         with pytest.raises(ck.ConnectionKeyError):
-            ck.open_envelope(envelope, "u1", "another", kms.unwrap)
+            ck.open_envelope(envelope, "u1", "bloomwinnow", kms.unwrap)
 
     def test_the_aesgcm_layer_alone_also_binds_the_user(self) -> None:
         """A KMS that wrongly unwraps for anyone still cannot open another user's secret."""

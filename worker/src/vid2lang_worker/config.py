@@ -69,13 +69,12 @@ class Config:
     #: everything else so there is one convention for where credentials live.
     api_key: str | None = field(repr=False, default=None)
     api_base_url: str = "https://your-project-id.web.app/api/v1"
+    #: bloomwinnow's key for this account (Phase 16). Absent until the owner mints it, and
+    #: absent means every inference path stays on Gemini.
+    bloomwinnow_key: str | None = field(repr=False, default=None)
     #: Browser to read YouTube cookies from, for age-gated videos Arm A-prime must fetch.
     #: Opt-in: reading a browser's cookie jar is not something to do unasked.
     cookies_from_browser: str | None = None
-    #: Which machine this daemon is, for the task `runner` field (multi-user stage 1). Absent
-    #: means this is the original Mac mini: it takes tasks that name no runner and nothing
-    #: else. A daemon on another machine sets `VID2LANG_MACHINE_ID` and takes tasks that name
-    #: no runner plus those aimed at `local:<its id>`. Nothing writes `runner` yet.
     machine_id: str | None = None
     #: This process is the cloud worker (Cloud Run), not a machine of anyone's. It takes tasks
     #: whose `runner` is `cloud` and **nothing else**, answers AI asks only through the user's
@@ -83,8 +82,6 @@ class Config:
     #: the environment says. Its credentials are the service account Cloud Run attaches
     #: (application default credentials), never a key file.
     cloud: bool = False
-    #: How many tasks one cloud process runs at once. The mini reads its own from the owner's
-    #: settings; a Cloud Run instance's memory is fixed, so this is a deployment fact.
     cloud_concurrency: int = 1
 
     @property
@@ -216,10 +213,13 @@ def load(config_dir: Path | None = None, runner: str | None = None) -> Config:
         worker_id=merged.get("VID2LANG_WORKER_ID") or f"{platform.node()}-{os.getpid()}",
         poll_interval_seconds=float(merged.get("VID2LANG_POLL_SECONDS", "5")),
         heartbeat_seconds=float(merged.get("VID2LANG_HEARTBEAT_SECONDS", "30")),
+        # No AI key of its own in the cloud: inference there is the user's OpenRouter key, opened
+        # per ask, and an ambient Gemini or bloomwinnow key would bill the wrong account.
         twelvelabs_api_key=None if cloud else secret("TWELVELABS_API_KEY"),
         gemini_api_key=None if cloud else secret("GEMINI_API_KEY"),
         api_key=secret("VID2LANG_API_KEY"),
         api_base_url=secret("VID2LANG_API_BASE_URL") or "https://your-project-id.web.app/api/v1",
+        bloomwinnow_key=None if cloud else secret("BLOOMWINNOW_KEY"),
         cookies_from_browser=merged.get("VID2LANG_COOKIES_FROM_BROWSER") or None,
         machine_id=(merged.get("VID2LANG_MACHINE_ID") or "").strip() or None,
         cloud=cloud,

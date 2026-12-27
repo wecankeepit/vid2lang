@@ -12,7 +12,9 @@ import {
   watchUrl,
   type StoredAnalysisResult,
   type StoredEyesResult,
+  type StoredAnalysisPart,
   type StoredEyesPartial,
+  type StoredEyesWindow,
   type ArmVariant,
   type ReportKind,
   type Engine,
@@ -76,11 +78,21 @@ export interface BuildReportInput {
    */
   eyes?: StoredEyesResult;
   /**
-   * Straight off the run document: present only when the monthly cap ended the walk through
-   * the windows early, so the renderer can say where the description stops. Absent is "the
-   * whole video was described".
+   * What each eyes window was made from, straight off the run document.
+   *
+   * Passed separately from `eyes` because the worker writes them to different places: the
+   * shots go to storage, this stays on the run. Absent on every run written before the worker
+   * recorded it, and the renderer says nothing about provenance for those.
+   */
+  eyesMadeFrom?: StoredEyesWindow[];
+  /**
+   * Straight off the run, like `eyesMadeFrom`: present only when the monthly cap ended the walk
+   * through the windows early, so the renderer can say where the description stops. Absent is
+   * "the whole video was described".
    */
   eyesPartial?: StoredEyesPartial;
+  /** One entry per window when a long video was analysed window by window on the seats. */
+  analysisParts?: StoredAnalysisPart[];
   transcript: Transcript;
   notes: ProcessingNote[];
 }
@@ -214,16 +226,21 @@ export async function reportLanguageSetting(): Promise<string> {
 }
 
 /**
- * The eyes field of a run document, as the report build wants it.
+ * The eyes fields of a run document, as the report build wants them.
  *
- * Spread only when it has something to say, so a run that never stopped early carries nothing
- * and the renderer prints no notice. A function, not a line inside the trigger, so the step
- * from a run document to a rendered report can be tested without a storage bucket.
+ * Each is spread only when it has something to say, so a run written before the worker
+ * recorded it -- or one that never stopped early -- carries nothing and the renderer says
+ * nothing: no empty provenance heading, and no "stops early" notice on a whole report.
+ * A function, not two lines inside the trigger, so the step from a run document to a rendered
+ * report can be tested without a storage bucket.
  */
 export function eyesInputsFromRun(
-  run: Pick<RunDoc<Timestamp>, 'eyesPartial'>,
-): Pick<BuildReportInput, 'eyesPartial'> {
-  return run.eyesPartial ? { eyesPartial: run.eyesPartial } : {};
+  run: Pick<RunDoc<Timestamp>, 'eyesMadeFrom' | 'eyesPartial'>,
+): Pick<BuildReportInput, 'eyesMadeFrom' | 'eyesPartial'> {
+  return {
+    ...(run.eyesMadeFrom?.length ? { eyesMadeFrom: run.eyesMadeFrom } : {}),
+    ...(run.eyesPartial ? { eyesPartial: run.eyesPartial } : {}),
+  };
 }
 
 /**
@@ -275,7 +292,11 @@ export function assembleReport(input: BuildReportInput): Report {
     },
     ...(analysis ? { analysis } : {}),
     ...(input.eyes ? { eyes: input.eyes } : {}),
+    ...(input.eyesMadeFrom?.length ? { eyes_made_from: input.eyesMadeFrom } : {}),
     ...(input.eyesPartial ? { eyes_partial: input.eyesPartial } : {}),
+    //: Spread conditionally for the same reason: a single-ask run must carry no empty array,
+    //: so the renderer says nothing about provenance rather than printing an empty heading.
+    ...(input.analysisParts?.length ? { analysis_parts: input.analysisParts } : {}),
     transcript,
     source_description: video.description
       ? {
@@ -408,8 +429,6 @@ export async function buildAndStoreReport(input: BuildReportInput): Promise<Stor
 
   await batch.commit();
 
-  // A paid report contains everything a free one would, so keeping both is keeping the
-  // subset. the owner's own reading of the two artefacts, and he is right about it.
   if (isPaidKind(engine)) await supersedeFreeReport(videoId);
 
   logger.info('report stored', {

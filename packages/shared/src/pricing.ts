@@ -154,11 +154,6 @@ function ratesFor(
  * a fifth of the frames is a 57% saving rather than an 80% one: at 32 tokens a second it is
  * the floor under every reduction of this kind.
  */
-/**
- * It is still the owner's money, which is the only reason this figure belongs in a routing
- * decision at all. It is **not** vid2lang spend: it never enters `usage`, and it is never
- * charged against the $25 cap, which bounds inference we are billed for and can measure.
- */
 export const GCS = {
   /**
    * Standard Google Cloud internet egress, per gigabyte.
@@ -246,6 +241,12 @@ export function estimateEyesUsd(durationSeconds: number): number {
  * 8,275 + 8,109 and billed $0.2779 for nothing usable, so a piece is never asked for less
  * than 32,768. Output at $15/M dominates; the video is $0.0003 a second.
  *
+ * A paid answer cannot be a whole 300 s: a busy minute alone fills about 19k tokens, and the
+ * seat's own 300 s took 90k. So a paid range is asked in pieces of at most
+ * `EYES_V1_PAID_PIECE_SECONDS`, and the estimate is the sum over the pieces. Density moves
+ * the cost and cannot be known first; the slope is the busy measurement, so a quiet video is
+ * over-estimated. One data point: re-fit when there is a second.
+ *
  * `estimateEyesUsd` is the REPORT's agentic eyes line and is untouched; this is for the
  * range endpoint only.
  */
@@ -274,9 +275,11 @@ export const EYES_V1 = {
    */
   usdPerSecond: 0.0108,
   /**
-   * A refused probe of a 30 s piece at 10 fps (wO0FTD2aBno 0-30 s, 2026-12-18) priced it at $0.5696
-   * (26,016 input tokens). Under that the ask is refused `over_cap` before it starts, so the cap is
-   * that plus 15%: 0.5696 x 1.15 = 0.655, rounded up to 0.66. It is a ceiling, not the estimate: the
+   * What one piece is admitted at. bloomwinnow checks `capUsd` against its own estimate, which
+   * prices the whole 32,768-token output allowance ($0.49) plus the input. A refused probe of a
+   * 30 s piece at 10 fps (wO0FTD2aBno 0-30 s, 2026-12-18) priced it at $0.5696 (26,016 input
+   * tokens). Under that the ask is refused `over_cap` before it starts, so the cap is that plus
+   * 15%: 0.5696 x 1.15 = 0.655, rounded up to 0.66. It is a ceiling, not the estimate: the
    * estimate follows measured usage ($0.354 for a busy 30 s piece).
    */
   pieceCapUsd: 0.66,
@@ -294,6 +297,7 @@ export const EYES_V1_OVERVIEW = {
   outputUsd: 0.25,
   /** Video input at 101 tokens/s and $3/M. */
   usdPerSecond: 0.0003,
+  /** bloomwinnow prices the ask itself; the cap clears it by this factor. */
   capFactor: 1.25,
 } as const;
 

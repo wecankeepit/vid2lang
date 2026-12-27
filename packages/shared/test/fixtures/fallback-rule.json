@@ -1,0 +1,485 @@
+{
+  "description": "When may an ask bloomwinnow could not answer go on to OpenRouter (docs/MULTI-USER.md \u00a71, bucket iii)? Read by worker/tests/test_router_fallback.py (Python, router.may_forward_to_openrouter) and by the TypeScript mayForwardToOpenRouter test, so the two sides cannot drift. A case passes `passedOver` as bloomwinnow reports it: entries of {surface, why}; an entry 'reads as a refusal' when ANY of its string values matches refusalWords.",
+  "refusalWords": "refus|block|safety|polic|recit|prohibit|content|declin|not allowed",
+  "refusalWordsFlags": "i",
+  "forwardReasons": [
+    "over_cap",
+    "month_cap",
+    "key_daily_cap",
+    "timeout"
+  ],
+  "cases": [
+    {
+      "name": "refused is final (reason None)",
+      "status": "refused",
+      "reason": null,
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "refused is final (reason content)",
+      "status": "refused",
+      "reason": "content",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "refused is final (reason over_cap)",
+      "status": "refused",
+      "reason": "over_cap",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "refused is final (reason order_exhausted)",
+      "status": "refused",
+      "reason": "order_exhausted",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "done is not forwarded",
+      "status": "done",
+      "reason": null,
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "running is not forwarded",
+      "status": "running",
+      "reason": null,
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed over_cap goes on",
+      "status": "failed",
+      "reason": "over_cap",
+      "passedOver": [],
+      "expected": true
+    },
+    {
+      "name": "failed over_cap goes on even when a seat declined earlier",
+      "status": "failed",
+      "reason": "over_cap",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "refused: content policy"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "failed month_cap goes on",
+      "status": "failed",
+      "reason": "month_cap",
+      "passedOver": [],
+      "expected": true
+    },
+    {
+      "name": "failed month_cap goes on even when a seat declined earlier",
+      "status": "failed",
+      "reason": "month_cap",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "refused: content policy"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "failed key_daily_cap goes on",
+      "status": "failed",
+      "reason": "key_daily_cap",
+      "passedOver": [],
+      "expected": true
+    },
+    {
+      "name": "failed key_daily_cap goes on even when a seat declined earlier",
+      "status": "failed",
+      "reason": "key_daily_cap",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "refused: content policy"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "failed timeout goes on",
+      "status": "failed",
+      "reason": "timeout",
+      "passedOver": [],
+      "expected": true
+    },
+    {
+      "name": "failed timeout goes on even when a seat declined earlier",
+      "status": "failed",
+      "reason": "timeout",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "refused: content policy"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "failed 'over_cap_stopped' stops",
+      "status": "failed",
+      "reason": "over_cap_stopped",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'bad_input' stops",
+      "status": "failed",
+      "reason": "bad_input",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'bad_mime' stops",
+      "status": "failed",
+      "reason": "bad_mime",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'part_too_long' stops",
+      "status": "failed",
+      "reason": "part_too_long",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'unavailable' stops",
+      "status": "failed",
+      "reason": "unavailable",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'held' stops",
+      "status": "failed",
+      "reason": "held",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'other' stops",
+      "status": "failed",
+      "reason": "other",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'no_backend' stops",
+      "status": "failed",
+      "reason": "no_backend",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'no_key' stops",
+      "status": "failed",
+      "reason": "no_key",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed 'schema_failed' stops",
+      "status": "failed",
+      "reason": "schema_failed",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed None stops",
+      "status": "failed",
+      "reason": null,
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "failed '' stops",
+      "status": "failed",
+      "reason": "",
+      "passedOver": [],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted with nothing passed over goes on",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [],
+      "expected": true
+    },
+    {
+      "name": "order_exhausted with only availability reasons goes on",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "seat out until 14:00"
+        },
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "api",
+          "why": "over_cap"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'refused'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "refused"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'blocked'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "blocked"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'safety'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "safety"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'policy'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "policy"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'recitation'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "recitation"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'prohibited'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "prohibited"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'content'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "content"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'declined'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "declined"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'not allowed'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "not allowed"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'Refusal'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "Refusal"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'SAFETY filter'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "SAFETY filter"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'content_policy_violation'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "content_policy_violation"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops when a seat's why reads 'recitation_block'",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "cli",
+          "why": "timeout"
+        },
+        {
+          "surface": "web",
+          "why": "recitation_block"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted stops on a refusal in the middle of a sentence",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "web",
+          "why": "the site would not take it: request blocked by the provider"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "a refusal word under a different key still stops it",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "web",
+          "reason": "refused"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "order_exhausted with an unreadable entry goes on",
+      "status": "failed",
+      "reason": "order_exhausted",
+      "passedOver": [
+        {
+          "surface": "web"
+        }
+      ],
+      "expected": true
+    }
+  ]
+}

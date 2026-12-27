@@ -49,6 +49,11 @@ export default function NewJob() {
    * Whether a free job should also transcribe the audio (the request field keeps its old
    * name, `whisper`; it no longer selects a model).
    *
+   * Off, and off is the whole point. Captions for a 456-video channel take about eleven
+   * minutes; transcribing the audio of the same channel takes hours of subscription-seat
+   * time. A free job that silently spent that because the default was on would be the worst
+   * possible first use of a feature whose selling point is that no model writes the report.
+   *
    * It does not replace the rule that an audio transcript beats an automatic one — that is
    * precedence between transcripts that exist, not a reason to make one exist.
    */
@@ -416,8 +421,7 @@ export default function NewJob() {
           <p className="muted small">
             A free report has the title, the uploader&rsquo;s description, the transcript and
             the timestamps &mdash; and no summary, topics, visual description, style notes or
-            chapters, because no model reads the video. Only transcribing the audio, or
-            translating a transcript, is charged.
+            chapters, because no model reads the video. Nothing is charged.
           </p>
           <label>
             <input
@@ -429,9 +433,10 @@ export default function NewJob() {
           </label>
           <span className="muted small">
             {whisper
-              ? 'The audio is sent to a model on OpenRouter, a few minutes for a half-hour ' +
+              ? 'A subscription seat transcribes the audio, a few minutes for a half-hour ' +
                 'video; a channel of a few hundred videos is measured in hours, not minutes. ' +
-                'It is charged per minute. Use it when the captions are poor or absent.'
+                'A capped paid Gemini Flash-Lite call is used only if every seat fails. Use ' +
+                'it when the captions are poor or absent.'
               : 'Captions are fetched in seconds. The audio transcript still wins where both ' +
                 'exist — this only decides whether it is made at all.'}
           </span>

@@ -1,5 +1,9 @@
 """The worker's half of the fence that stops a long download being paid for twice.
 
+A seat route for a three-hour video downloads the file before it asks anything, and the
+download alone can run for many minutes. Two mechanisms, in two languages, keep that from
+turning into a second paid analysis:
+
 - **Here**: the heartbeat covers the whole handler, so a task that is still downloading does
   not look abandoned and is not released and re-claimed.
 - **In `functions`**: a run whose task is in flight is deferred with no time limit at all, so
@@ -165,7 +169,13 @@ class TestNothingInTheHandlerRunsOutsideIt:
                 HANDLERS[task.type] = original
 
     def test_the_download_is_inside_the_heartbeat(self) -> None:
-        """**The structural half of the fence.**"""
+        """**The structural half of the fence.**
+
+        A download is the first thing a seat run does and the longest thing it does before any
+        ask. This drives the daemon's own dispatch with a handler that reports whether a beat
+        was possible while it ran -- so a refactor that moved the heartbeat to wrap only the
+        analysis, leaving the download outside it, fails here.
+        """
         queue = RecordingQueue()
         beat_during_download: list[bool] = []
 

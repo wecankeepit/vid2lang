@@ -132,7 +132,7 @@ def test_a_transcript_accounting_for_nothing_is_zero() -> None:
 
 
 def test_extra_words_in_the_transcript_do_not_raise_coverage_above_complete() -> None:
-    """That is a different fault and not this measure's, but it
+    """A hallucinating seat adds words. That is a different fault and not this measure's, but it
 
     must not read as better-than-complete coverage.
     """
@@ -229,7 +229,7 @@ def _part() -> dict[str, str]:
 
 
 def test_a_part_reports_coverage_beside_its_verdict() -> None:
-    """The manager's rule: two separate facts stay two fields. A well-timed but incomplete
+    """Two separate facts stay two fields. A well-timed but incomplete
 
     transcript must come back `timed: true` AND with a figure saying it is incomplete.
     """
@@ -252,7 +252,11 @@ def test_a_part_reports_coverage_beside_its_verdict() -> None:
 
 
 def test_low_coverage_does_not_make_a_good_alignment_untimed() -> None:
-    """The failure this guards: somebody reads "62% coverage" as a quality problem and gates"""
+    """The failure this guards: somebody reads "62% coverage" as a quality problem and gates
+
+    `timed` on it. A seat that summarised would then yield NO captions rather than incomplete
+    ones, and a viewer would get nothing where they could have had most of it.
+    """
     from aligner.coverage import Coverage
     from aligner.job import align_part
 

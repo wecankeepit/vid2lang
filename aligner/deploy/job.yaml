@@ -1,9 +1,3 @@
-# Cloud Run job for the forced aligner.
-#
-# Private by construction: a job has no HTTP surface and no ingress setting, so there is nothing
-# for an anonymous caller to reach. What makes it private in practice is that only the worker's
-# service account holds `run.jobs.run` on it -- see `iam` below, which is documentation of the
-# bindings to create, not something `gcloud run jobs replace` applies.
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:

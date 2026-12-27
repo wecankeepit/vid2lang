@@ -33,9 +33,9 @@ function depth(value: unknown): number {
 const judged = (text: string, certainty = 'clear') => ({ text, certainty });
 
 describe('eyes.v1 limits of the gateway that carries it', () => {
-  // "at most 20,000 characters as JSON and 12 levels deep". The range schema sat at exactly 12
-  // before `text` stopped being nullable, which is no margin: a counter that treats an array as
-  // a level differently would refuse every ask.
+  // bloomwinnow: "at most 20,000 characters as JSON and 12 levels deep". The range schema sat at
+  // exactly 12 before `text` stopped being nullable, which is no margin: a counter that treats
+  // an array as a level differently would refuse every ask.
   for (const name of ['eyes-v1.schema.json', 'eyes-v1-sound.schema.json', 'eyes-v1-overview.schema.json']) {
     test(`${name} stays well inside the gateway's size and depth`, () => {
       const schema = emitted(name);
@@ -105,6 +105,7 @@ describe('eyes.v1 shape', () => {
   });
 
   test('the model is never offered a basis it cannot know', () => {
+    // frame_count was removed after a seat reading the file said it for every timed claim.
     assert.deepEqual([...EYES_V1_TIME_BASES], ['clock', 'shot_boundary', 'transcript_line', 'order_only']);
     assert.ok(!EYES_V1_USER_TEMPLATE.includes('frame_count'));
   });

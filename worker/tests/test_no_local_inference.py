@@ -1,4 +1,9 @@
-"""No model runs on the Mac mini.
+"""No model runs on this machine.
+
+The rule: only deterministic logic runs locally; inference is asked of the owner's
+subscriptions through bloomwinnow, a capped paid call last. Whisper (and its VAD) was the one
+local model; this test is what keeps it, or any other, from coming back without somebody
+deciding to.
 
 Three independent checks, because each alone has a hole:
 

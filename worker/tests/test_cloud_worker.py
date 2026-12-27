@@ -4,6 +4,13 @@
 the fence around it, because every one of these is a way a cloud instance could end up spending
 the owner's money or running a task that belongs on the owner's machine:
 
+* it takes tasks aimed at `cloud` and nothing else (a task that names no runner is the mini's);
+* it holds no AI key and no key file whatever the environment says;
+* its only inference is the user's own OpenRouter connection, never the owner's seats;
+* it does none of the machine's housekeeping, and writes no liveness document that would make
+  the planner think the mini is up;
+* a follow-up it queues goes to the same runner and the same user.
+
 Nothing here reaches the network or a real project.
 """
 
@@ -15,7 +22,7 @@ from typing import Any
 import pytest
 from openrouter_fakes import FakeDb
 from test_queue_claim import FakeQueue, FakeSnapshot, aimed
-from test_routing import NOW, OR_CONN, world
+from test_routing import BLOOM_CONN, NOW, OR_CONN, OWNER, given_router, world
 
 from vid2lang_worker import audio_transcript as at
 from vid2lang_worker import cli, config, daemon, queue, routing, storage, tasks
@@ -24,6 +31,7 @@ from vid2lang_worker import transcript as transcript_module
 
 AMBIENT = {
     "GEMINI_API_KEY": "ambient-gemini",
+    "BLOOMWINNOW_KEY": "ambient-bloom",
     "TWELVELABS_API_KEY": "ambient-twelve",
     "VID2LANG_GEMINI_API_KEY": "override-gemini",
 }
@@ -35,7 +43,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     of AI keys."""
     secrets = tmp_path / "secrets.env"
     secrets.write_text(
-        "GEMINI_API_KEY=file-gemini\nTWELVELABS_API_KEY=file-twelve\n",
+        "GEMINI_API_KEY=file-gemini\nBLOOMWINNOW_KEY=file-bloom\nTWELVELABS_API_KEY=file-twelve\n",
         encoding="utf-8",
     )
     (tmp_path / "service-account.json").write_text("{}", encoding="utf-8")
@@ -55,13 +63,14 @@ class TestTheCloudConfig:
     def test_the_default_is_still_the_mini(self, env: Path) -> None:
         mini = config.load(env)
         assert (mini.cloud, mini.runner) == (False, None)
-        assert mini.gemini_api_key and mini.twelvelabs_api_key
+        assert mini.gemini_api_key and mini.bloomwinnow_key and mini.twelvelabs_api_key
         assert mini.service_account == env / "service-account.json"
 
     def test_cloud_holds_no_ai_key_whatever_the_file_or_the_shell_say(self, env: Path) -> None:
         cloud = config.load(env, runner="cloud")
         assert cloud.runner == "cloud" and cloud.cloud
         assert cloud.gemini_api_key is None
+        assert cloud.bloomwinnow_key is None
         assert cloud.twelvelabs_api_key is None
 
     def test_cloud_never_reads_a_key_file_even_a_stray_one(
@@ -160,6 +169,8 @@ class TestWhatTheCloudClaims:
 
 
 class TestFollowUpsStayWhereTheyBelong:
+    """A follow-up with no runner would be claimed by the mini and run on the owner's seats, for
+    a task that belongs to someone else."""
 
     class Recorder:
         def __init__(self) -> None:
@@ -234,7 +245,8 @@ class TestTheDaemonInCloudMode:
         assert cloud_daemon(env).claimable_types() == (
             "transcript", "eyes_range", "eyes_overview")
         assert daemon.CLOUD_TASK_TYPES == ("transcript", "eyes_range", "eyes_overview")
-        assert not {"gemini_file_analyze", "agentic_eyes",
+        # What still needs the owner's key, a seat or the owner's machine stays out.
+        assert not {"gemini_file_analyze", "gemini_web_reask", "agentic_eyes",
                     "classify_motion", "render_pdf", "align_captions"} & set(
             daemon.CLOUD_TASK_TYPES)
         assert set(daemon.CLOUD_TASK_TYPES) <= set(tasks.HANDLERS)
@@ -291,10 +303,37 @@ class TestTheDaemonInCloudMode:
 class TestRoutingUnderTheCloud:
     cfg = SimpleConfig(cloud=True)
 
+    def test_it_never_uses_the_owners_seats_even_when_handed_them(self) -> None:
+        given, bloom = given_router()
+        db = world({**OWNER, "connections": {"openrouter": OR_CONN}}, "owner-uid")
+        got = routing.router_for(self.cfg, db, given, uid="owner-uid", now=NOW)
+        assert got is not None and got.route == "openrouter"
+        assert got.backend_named("bloomwinnow") is None
+        assert bloom.asked == 0
+
+    def test_an_owner_with_only_seats_gets_no_router_rather_than_their_own_seats(self) -> None:
+        given, _ = given_router()
+        assert routing.router_for(self.cfg, world(OWNER, "owner-uid"), given, now=NOW) is None
+
+    def test_a_user_it_cannot_read_gets_no_router_rather_than_the_given_one(self) -> None:
+        given, _ = given_router()
+        assert routing.router_for(self.cfg, world(None), given, uid="ghost", now=NOW) is None
+
+    def test_a_bloomwinnow_only_user_gets_nothing_in_the_cloud(self) -> None:
+        db = world({"connections": {"bloomwinnow": BLOOM_CONN}})
+        assert routing.router_for(self.cfg, db, given_router()[0], uid="u1", now=NOW) is None
+
     def test_an_openrouter_user_gets_their_own_key_only(self) -> None:
         db = world({"connections": {"openrouter": OR_CONN}})
-        got = routing.router_for(self.cfg, db, uid="u1", now=NOW)
-        assert got is not None and got.route == "openrouter"
+        got = routing.router_for(self.cfg, db, given_router()[0], uid="u1", now=NOW)
+        assert got is not None and got.backends == ("openrouter",)
+
+    def test_the_mini_is_unchanged(self) -> None:
+        """Not cloud: the same identity function as before."""
+        given, _ = given_router()
+        db = world(OWNER, "owner-uid")
+        assert routing.router_for(SimpleConfig(), db, given, now=NOW) is given
+        assert routing.router_for(None, db, given, now=NOW) is given
 
 
 # ------------------------------------------------------------------------------- audio
@@ -339,7 +378,7 @@ def audio_rig(tmp_path: Path, backend: OpenRouterStandIn, *, allow_paid: bool = 
     piece = tmp_path / "p.mp3"
     piece.write_bytes(b"x")
     deps = at.Deps(
-        gateway=r.Router(backend),  # type: ignore[arg-type]
+        gateway=r.Router({"openrouter": backend}, route="openrouter"),  # type: ignore[dict-item]
         upload=lambda path, key: (f"obj/{key}", f"https://storage.example/{key}"),
         delete=deleted.append,
         allow_paid=allow_paid,
@@ -352,14 +391,15 @@ def audio_rig(tmp_path: Path, backend: OpenRouterStandIn, *, allow_paid: bool = 
     return deps, piece, spend, deleted
 
 
-class TestAudioThroughTheRouter:
-    def test_the_one_ask_is_the_paid_one(self, tmp_path: Path) -> None:
+class TestAudioWithNoSeats:
+    def test_the_one_ask_is_the_paid_one_with_no_seat_placement(self, tmp_path: Path) -> None:
         backend = OpenRouterStandIn()
         deps, piece, _spend, deleted = audio_rig(tmp_path, backend)
         got = at.ask_part(deps, piece, 0, 0.0, 30.0, video_id="v", attempt="t1-1")
         assert len(backend.asks) == 1
         ask = backend.asks[0]
         assert ask.spend.allow_paid and ask.spend.ceiling_usd == pytest.approx(0.03)
+        assert ask.placement is not None and ask.placement.surfaces == ()
         assert got.record["answeredBy"] == "api"
         assert deleted, "the handoff object is still deleted"
 
@@ -370,6 +410,16 @@ class TestAudioThroughTheRouter:
         media = backend.asks[0].media
         assert media is not None and (media.start_s, media.end_s) == (0.0, 30.0)
 
+    def test_a_seats_router_is_sent_the_part_exactly_as_it_always_was(self, tmp_path: Path) -> None:
+        """No end on the media: the owner's recorded wire bodies are not to move."""
+        backend = OpenRouterStandIn()
+        backend.needs_end = False
+        deps, piece, _spend, _deleted = audio_rig(tmp_path, backend)
+        deps.gateway = r.Router({"bloomwinnow": backend})  # type: ignore[dict-item]
+        at.ask_part(deps, piece, 0, 0.0, 30.0, video_id="v", attempt="t1-1")
+        media = backend.asks[0].media
+        assert media is not None and media.end_s is None
+
     def test_a_ledgered_cost_is_recorded_as_ledgered_so_the_pot_skips_it(
         self, tmp_path: Path
     ) -> None:
@@ -377,7 +427,7 @@ class TestAudioThroughTheRouter:
         at.ask_part(deps, piece, 0, 0.0, 30.0, video_id="v", attempt="t1-1")
         assert spend == [(0.02, None, 0, True)], "recorded, and marked as ledgered"
 
-    def test_a_cost_nobody_ledgered_still_is_recorded(
+    def test_a_cost_nobody_ledgered_still_lands_where_the_seats_path_put_it(
         self, tmp_path: Path
     ) -> None:
         deps, piece, spend, _ = audio_rig(tmp_path, OpenRouterStandIn(ledgered=False))
@@ -401,7 +451,13 @@ class TestBuildDepsRouting:
     ) -> None:
         cloud = config.load(env, runner="cloud")
         with pytest.raises(transcript_module.TranscriptUnavailable, match="connection"):
-            at.build_deps(cloud, FakeDb(), None, "v", route=lambda: None)
+            at.build_deps(cloud, FakeDb(), None, "v", route=lambda given: None)
+
+    def test_the_cloud_builds_no_seat_router_of_its_own(self, env: Path) -> None:
+        """Without keys `audio_router` is None, so only the task's own routing can make one."""
+        from vid2lang_worker import router_bloomwinnow
+
+        assert router_bloomwinnow.audio_router(config.load(env, runner="cloud"), None) is None
 
 
 # ----------------------------------------------------------------------- what a person reads
@@ -571,8 +627,8 @@ class TestTheTranscriptTaskInTheCloud:
     ) -> None:
         asked: list[dict[str, Any]] = []
 
-        def router_for(config: Any, db: Any, **kw: Any) -> str:
-            asked.append(kw)
+        def router_for(config: Any, db: Any, given: Any, **kw: Any) -> str:
+            asked.append({"given": given, **kw})
             return "this user's router"
 
         monkeypatch.setattr(tasks.routing, "router_for", router_for)
@@ -580,8 +636,9 @@ class TestTheTranscriptTaskInTheCloud:
             self.run(SimpleConfig(cloud=True), monkeypatch,
                      transcript_module.TranscriptUnavailable("transcription_failed", "x"))
         route = transcript_task["route"]
-        assert route() == "this user's router"
-        assert asked == [{"uid": "u1", "task_id": "t1", "run_id": None}]
+        assert route("the seats router") == "this user's router"
+        assert asked == [{"given": "the seats router", "uid": "u1", "task_id": "t1",
+                          "run_id": None}]
 
 
 class TestAlignmentRetriesStayWhereTheyBelong:
@@ -600,16 +657,18 @@ class TestAlignmentRetriesStayWhereTheyBelong:
 
 class TestTheDepsOfAnOpenRouterOnlyTask:
     def deps(self, monkeypatch: pytest.MonkeyPatch, env: Path) -> tuple[Any, r.Router]:
+        from vid2lang_worker import bloomwinnow_audio as ba
         from vid2lang_worker import budget
 
         def boom(*_a: Any, **_k: Any) -> Any:
             raise AssertionError("the owner's pot or switch was read for someone else's task")
 
         monkeypatch.setattr(budget, "verdict", boom)
-        mine = r.Router(OpenRouterStandIn())  # type: ignore[arg-type]
+        monkeypatch.setattr(ba, "transcript_paid_allowed", boom)
+        mine = r.Router({"openrouter": OpenRouterStandIn()}, route="openrouter")  # type: ignore[dict-item]
         deps = at.build_deps(
             config.load(env, runner="cloud"), FakeDb(), SimpleConfig(), "v",
-            route=lambda: mine,
+            route=lambda given: mine if given is None else None,
         )
         return deps, mine
 

@@ -3,7 +3,7 @@ import { logger } from 'firebase-functions';
 import { Timestamp } from 'firebase-admin/firestore';
 import { COLLECTIONS, type RunDoc, type VideoDoc } from '@vid2lang/shared';
 import { REGION } from '../lib/options.js';
-import { GEMINI_API_KEY } from '../lib/secrets.js';
+import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
 import { runGeminiFor } from '../lib/runArm.js';
 
@@ -24,7 +24,7 @@ export const onMotionMeasured = onDocumentUpdated(
   {
     document: `${COLLECTIONS.videos}/{videoId}`,
     region: REGION,
-    secrets: [GEMINI_API_KEY],
+    secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY],
     // Deliberately the same ceiling as `onRunCreated`: this dispatches the same work by
     // another door, and two doors with separate limits would let twice as many runs through.
     maxInstances: 2,

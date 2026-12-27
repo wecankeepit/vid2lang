@@ -37,7 +37,7 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> tuple[r.Router, Net]:
         key=lambda: Secret(KEY), ledger=SpendLedger(FakeDb(), UID), cap_usd=50
     )
     net.on("GET", ro.BASE_URL + "/generation", (200, {"data": {"total_cost": 0.01}}))
-    return r.Router(one), net
+    return r.Router({"openrouter": one}, route="openrouter"), net
 
 
 def video(level: str, time: r.Time | None = None, **kw: Any) -> r.Ask:

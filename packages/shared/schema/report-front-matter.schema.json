@@ -75,7 +75,7 @@
         "whisper_tiny",
         "gemini_nonverbatim",
         "none_no_speech",
-        "audio_transcript"
+        "bloomwinnow_audio"
       ]
     },
     "generated_at": {

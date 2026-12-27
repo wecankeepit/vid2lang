@@ -21,8 +21,8 @@ def make(monkeypatch, passed: bool):
         language="el",
     )
     heard = module.Transcript(
-        source="audio_transcript",
-        segments=[module.Segment(0.0, 5.0, "what the model actually heard")],
+        source="bloomwinnow_audio",
+        segments=[module.Segment(0.0, 5.0, "what the seat actually heard")],
         language="el",
     )
     monkeypatch.setattr(
@@ -56,7 +56,7 @@ def test_nothing_is_handed_over_when_the_guard_passes(monkeypatch):
     result = module.for_video(
         "vid", on_rejected=kept.append, transcriber=lambda audio, auto, lang: heard
     )
-    assert result.source == "audio_transcript"
+    assert result.source == "bloomwinnow_audio"
     assert kept == [], "a kept transcript is not a rejected one"
 
 

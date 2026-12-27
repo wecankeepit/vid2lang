@@ -1,7 +1,7 @@
 """Google access tokens for the worker, by way of the `gog` CLI.
 
 the owner keeps one broad refresh token for you@example.com in gog's encrypted
-keyring, and his standing rule is that tools use that rather than each growing an OAuth flow
+keyring, and the standing rule is that tools use that rather than each growing an OAuth flow
 of its own — "no per-pipeline --auth flows, no competing tokens". The Node version of this
 lives at ``outboxer/src/lib/google-auth.ts`` and this is its Python counterpart, with one
 addition.
@@ -20,7 +20,7 @@ against Google's own ``tokeninfo`` endpoint rather than assumed::
 
 The access token this returns is therefore *rejected* at Gmail rather than merely unused
 there. The broad refresh token still exists in the keyring; what changes is that vid2lang
-never has a credential capable of reaching his mail, not even for the hour one lives.
+never has a credential capable of reaching the owner's mail, not even for the hour one lives.
 """
 
 from __future__ import annotations

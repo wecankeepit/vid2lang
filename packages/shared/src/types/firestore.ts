@@ -3,7 +3,7 @@ import type { MotionMeasure, MotionStatus } from './motion.js';
 import type { HeatmapBucket } from './heatmap.js';
 import type { TranscriptSource } from './transcript.js';
 import type { StoredEyesPartial } from './eyes.js';
-import type { Connections } from '../router.js';
+import type { Connections, InferenceRoute } from '../router.js';
 
 /**
  * Firestore document shapes. Written as plain types rather than zod schemas: these docs
@@ -24,16 +24,6 @@ export const COLLECTIONS = {
   tasks: 'tasks',
   reports: 'reports',
   searches: 'searches',
-  /**
-   * Worker liveness, one document per machine, refreshed on a timer.
-   *
-   * **Not the same thing as a task heartbeat, and that is why it exists.** `TaskDoc.
-   * heartbeatAt` is kept fresh only while a task is claimed, so it says "this work is still
-   * moving" and cannot say "the worker is there". An idle healthy mini and a mini that is
-   * switched off both have no task heartbeat anywhere, which made them indistinguishable —
-   * and "waiting for the mini" is the state the captions API's consumer builds its UX
-   * around.
-   */
   workers: 'workers',
   /**
    * Drive files to remove, written by whatever removed the report they belonged to.
@@ -85,10 +75,17 @@ export function latestReportPdfStoragePath(videoId: string, engine: ReportKind):
 export interface UserSettings {
   batchCap: number;
   defaultEngines: Engine[];
+  /**
+   * Retired. It chose the local Whisper model, and no model runs on the worker now (audio is
+   * transcribed by a subscription seat). Kept because older reports carry the `whisper_*`
+   * source it selected, and so stored settings documents that name it stay valid.
+   */
   whisperModelSize: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3';
   /**
-   * Longest video whose audio the worker will transcribe, in minutes (the key keeps its old name).
-   * Above it the auto caption track is kept and the run says so.
+   * Longest video whose audio the worker will transcribe, in minutes (the key keeps its old
+   * name). Above it the auto caption track is kept and the run says so. A subscription seat
+   * answers part by part, so without a ceiling one very long video spends seats and parks the
+   * queue.
    */
   whisperMaxMinutes: number;
   /**
@@ -176,6 +173,13 @@ export interface UserSettings {
    */
   driveFolderPath?: string | null;
   /**
+   * Where AI goes for a user connected to both bloomwinnow and OpenRouter (bucket iii):
+   * `auto` (the default, and what absence means) tries bloomwinnow first with OpenRouter as
+   * the last paid backup; `openrouter` sends it straight there. Shown and honoured only in
+   * bucket iii. Client-writable, and the rules accept only those two words.
+   */
+  inferenceRoute?: InferenceRoute;
+  /**
    * This user's own monthly spend cap in dollars, across every paid route of theirs
    * (`userMonthlyCapUsd`; default $10). **Per-user, and not `monthlySpendCapUsd` above**, which
    * is the owner's shared per-engine pot. Client-writable, and the rules bound it to a sane number.
@@ -247,6 +251,12 @@ export interface UserDoc<T = TimestampLike> {
   /**
    * What this account has connected (docs/MULTI-USER.md §3.1). Server-written only: the rules
    * stop a client changing any field but `settings`, `displayName` and `lastSeenAt`.
+   *
+   * Holds what the user may read — a label, a limit, an expiry — and **never a key
+   * reference**, because rules grant whole documents. The reference is in
+   * `users/{uid}/connectionKeys/{name}`, closed to every client. The bucket is computed from
+   * this (`bucketOf`), never stored. The owner's bloomwinnow is implied rather than stored
+   * (`effectiveConnections`).
    */
   connections?: Connections<T>;
   /**
@@ -454,8 +464,8 @@ export type TranscriptFailureReason =
   /** Everything else, including anything we could not classify. */
   | 'transcription_failed'
   /**
-   * Final: asking again is refused again, and the paid call never takes a refusal, so nothing is
-   * ever spent on it.
+   * Content the subscription seats refused. Final: asking again is refused again, and the paid
+   * call never takes a refusal, so nothing is ever spent on it.
    */
   | 'transcription_refused';
 
@@ -503,11 +513,6 @@ export const WORKER_HEARTBEAT_SECONDS = 60;
 export const WORKER_STALE_AFTER_SECONDS = WORKER_HEARTBEAT_SECONDS * 4;
 
 export interface WorkerDoc<T> {
-  /**
-   * The machine this daemon is (`VID2LANG_MACHINE_ID`), absent for the original Mac mini. The
-   * offline takeover reads it to tell whose heartbeat a waiting task is waiting on: a task
-   * with no `runner` waits on the documents without one, `local:<id>` on those that name it.
-   */
   machineId?: string | null;
   /** Host plus pid at the time of writing. Changes on restart; the document id does not. */
   workerId: string;
@@ -711,6 +716,15 @@ export type RunStage =
  * downloaded file. It parks the run at `needs_file` for the local worker rather than ending
  * it.
  */
+/**
+ * A route an inference request can take, most preferred first.
+ *
+ * `bloomwinnow-subscription` is step C and does not exist yet; it is named here so the two
+ * routes that do exist are already spelled as members of a list rather than as a boolean, and
+ * so a `gatewayFallback` written today reads the same way after step C ships.
+ */
+export type GatewayRoute = 'bloomwinnow-subscription' | 'bloomwinnow-api' | 'gemini-direct';
+
 export type RunFailureKind =
   /** The engine would not ingest the URL: private, unlisted, region-locked, age-gated. */
   | 'refused_url'
@@ -857,6 +871,18 @@ export interface RunUsage {
   eyesCostUsd?: number;
 }
 
+/**
+ * Which route produced a Gemini report.
+ *
+ * `worker-file`: the worker downloaded the video, staged it, and offered the file to a
+ * subscription seat (the paid API only as the gateway's own last channel).
+ * `functions-url`: today's path — Gemini fetches the YouTube URL, in chunks, and is paid for.
+ *
+ * Recorded on **both** routes, so the counts are complete and "how much did moving to seats
+ * save" is a query rather than an inference.
+ */
+export type ReportRoute = 'worker-file' | 'functions-url';
+
 /** `videos/{videoId}/runs/{runId}` */
 export interface RunDoc<T = TimestampLike> {
   runId: string;
@@ -896,6 +922,84 @@ export interface RunDoc<T = TimestampLike> {
    * design rather than by a document written before the field existed.
    */
   usage?: RunUsage;
+  /** Which route produced this report. Absent on runs written before 2026-12-16. */
+  reportRoute?: ReportRoute;
+  /**
+   * Why the route is not `worker-file`, in the `eyesNotOfferedWhy` shape.
+   *
+   * Null on a `worker-file` run. One of: the switch is off, the video is over the seat
+   * limits, no worker was alive, the download failed, or no worker claimed the task in time.
+   */
+  reportRouteWhy?: string | null;
+  /** When this run first began waiting for a worker to claim its analysis task. */
+  workerWaitSince?: T | null;
+  /**
+   * A bloomwinnow video job this run is waiting on (Phase 16).
+   *
+   * Present only while a run is `deferred` on a job that outlived what a Function may wait
+   * for. It is a pointer, not a result: the answer is read back from the gateway when the
+   * sweeper re-enters, because every `requestId` is deterministic and a finished job is
+   * given back rather than re-run. Keeping the answer out of Firestore also keeps a long
+   * analysis away from the 1 MiB document limit.
+   */
+  bloomwinnow?: {
+    pendingVideoId: string;
+    chunkIndex: number;
+  };
+  /**
+   * This run took the direct Gemini path because the gateway could not pay Google (Phase 16).
+   *
+   * **In Firestore rather than only in a log, and that is the point.** A lapsed key share
+   * makes every run fall back quietly, so `config/bloomwinnow.video === true` and "the gateway
+   * is actually being used" stop being the same thing — and nothing in a report, a cost or a
+   * stage would say so. That is the same silence the `BLOOMWINNOW_KEY` binding test exists to
+   * prevent, one layer up: a feature that is on, doing nothing, saying nothing.
+   *
+   * `reason` is the gateway's own `error.code` or a refused job's `reason`, never a message.
+   * Absent on every run that did not fall back, so its presence is the whole signal.
+   */
+  /**
+   * One entry per window of a seat-chunked analysis, in order, each with its own stored file.
+   *
+   * **Present instead of `analysisPath`, not beside it.** A video too long for one seat ask is
+   * walked window by window on the worker, and each window's answer is stored on its own;
+   * `onAnalysisReady` merges them with `mergeAbsoluteChunks` and writes the single analysis
+   * the rest of the pipeline expects. The merge is in TypeScript because doing it in Python
+   * too would be the same behaviour implemented twice across a language boundary.
+   *
+   * Times are **absolute seconds of the original video**. A seat is told where its clip sits
+   * and answers in the original's timeline, so nothing here is clip-relative and nothing is
+   * re-based on the way through.
+   */
+  analysisParts?: Array<{
+    startSeconds: number;
+    endSeconds: number;
+    path: string;
+    /** Why this window went to the paid channel, or null if a seat answered it. */
+    whyPaid?: string | null;
+    /**
+     * How the seat saw this window: `file` or `frames`.
+     *
+     * Not the same evidence, so not presented as one. A contact-sheet (`frames`) answer counts
+     * people and reads motion from stills, which is why such a window carries its own caution
+     * in the report and a `file` window does not. Per window rather than per run, because a
+     * long video routinely gets both.
+     */
+    way?: string | null;
+    fps?: number | null;
+    model?: string | null;
+    modelSurface?: string | null;
+    modelIsDefault?: boolean | null;
+    answeredBy?: string | null;
+    answeredFree?: boolean | null;
+    gatewayJobId?: string | null;
+    channelOffered?: string[] | null;
+    seat?: Record<string, unknown> | null;
+  }>;
+
+  /** How many of `analysisParts` a subscription seat answered for nothing. */
+  partsFree?: number;
+
   /**
    * Set by the worker only when the walk through the eyes windows ended early on the spending
    * cap. Absent means every window was described. See `StoredEyesPartial`.
@@ -903,6 +1007,105 @@ export interface RunDoc<T = TimestampLike> {
   eyesPartial?: StoredEyesPartial;
 
   /**
+   * What each eyes window's claim about motion was made from (Step C).
+   *
+   * One entry per window rather than one per run, because a run is not guaranteed to be
+   * homogeneous: a subscription seat can answer the first windows and fall over to the paid
+   * call for the rest, and a single label would then be wrong for part of the run.
+   *
+   * `saw` absent means the job said nothing, which is every window answered by the paid
+   * call. **Absent is not "video"** — a reader must not take silence for a watched video.
+   */
+  eyesMadeFrom?: Array<{
+    start: number;
+    end: number;
+    saw?: string | null;
+    way?: string | null;
+    fps?: number | null;
+    heard?: boolean | null;
+    /**
+     * Whether the seat ran a web search while answering this window.
+     *
+     * **`null` is not `false`.** `true` means a search is named in `seat.tools`; `false` means
+     * the seat reported tools and none was a search; `null` means the seat reported no tools
+     * at all — silence, not a denial. A video ask sends `acceptSiteSearch: true` and the
+     * prompt tells the seat to answer only from the file, so this is how a reader finds out
+     * whether a motion claim came from the frames or from the web.
+     */
+    searched?: boolean | null;
+    /**
+     * What the seat actually saw, when that was not what was asked for.
+     *
+     * §15.20 cuts on a keyframe, so a window from 70 s can hand a seat a clip beginning at
+     * 68 s. `clipOffset` is where the clip really began; `clipped` and `droppedOutside` count
+     * the entries that had to be held to, or excluded from, the seconds somebody asked about.
+     *
+     * A non-zero `droppedOutside` is not a fault — it is the guard working.
+     */
+    /**
+     * Which channel THIS window was offered — not what answered it (`saw`/`way` say that).
+     *
+     * Per window because `videoSub` is re-read per window: a run can legitimately be half
+     * `["web","api"]` and half `["api"]` if the switch goes off mid-job. The job-level
+     * `eyesChannelOffered` cannot express that and is wrong for part of such a run.
+     *
+     * `null` means never offered — not "offered nothing", which is a different claim.
+     */
+    channel?: string[] | null;
+    clipOffset?: number | null;
+    clipped?: number;
+    droppedOutside?: number;
+    /**
+     * How many transcript lines this window was GIVEN.
+     *
+     * **Three answers.** `null` is none sent at all, which is the paid route. `0` is an
+     * empty one sent: a video with no speech, or none made yet. **Absent is not recorded**,
+     * which is every window written before 2026-12-16.
+     *
+     * `null` and absent both render no clause, since neither supports a claim about a
+     * transcript; only `0` says "no words for this stretch". So the report never depends on
+     * telling a stored null from a missing key -- though Firestore does keep them apart, a
+     * stored null being a present key with a null value.
+     *
+     * Never read `heard` for this. That is bloomwinnow's published capability, not what we
+     * sent, and a seat can report hearing a video it was also given no words for.
+     */
+    transcriptLines?: number | null;
+    /** The model the seat itself reported, never the one the ask named. */
+    model?: string | null;
+    /** The surface the seat ran on, e.g. `antigravity`, `claude-code`. */
+    modelSurface?: string | null;
+    /** Whether that model was the surface's default. */
+    modelIsDefault?: boolean | null;
+    /** Which channel answered: `web` or `cli` for a seat, `api` for the paid call. */
+    answeredBy?: string | null;
+    /** Whether this window cost nothing, by the three tests in `answered_free`. */
+    answeredFree?: boolean | null;
+    /**
+     * True only on a window bloomwinnow cancelled past its budget (`stopped:
+     * 'over_cap_stopped'`): its `billedUsd` is a floor taken from the last usage seen, and the
+     * real bill may be higher. False on every finished window; absent before 2026-12-18.
+     */
+    billUncertain?: boolean;
+    stopped?: string;
+    billedUsd?: number;
+  }>;
+  /**
+   * Whether a subscription seat was **offered** the eyes windows (Step C b).
+   *
+   * Not the same as whether one answered. Without this, a run where every `saw` is null is
+   * indistinguishable from a run where the seats were never asked — and "a seat declined" and
+   * "the switch was off" want different responses.
+   */
+  /**
+   * Whether ANY window was offered to a seat. Prefer each window's own `channel` in
+   * `eyesMadeFrom`: the switch is re-read per window, so this flag is a summary and is wrong
+   * for part of a run whose switch changed mid-job.
+   */
+  eyesChannelOffered?: boolean;
+  /**
+   * Forced alignment of a seat transcript against the audio.
+   *
    * `timed` is the field every caption consumer reads, and it means "these times are
    * trustworthy", not "times exist" — a paraphrase aligns to something, and shipping those
    * times as captions is the exact failure the check exists to prevent.
@@ -950,6 +1153,35 @@ export interface RunDoc<T = TimestampLike> {
     totalParts: number;
     deferred: boolean;
     why?: string;
+  };
+  /**
+   * Which route answered, when a subscription seat was offered the file (Step C).
+   *
+   * Read from the job's `answeredBy` and never from the channel that was requested, because
+   * the two disagree exactly when it matters: a job that asked `["web","api"]` and fell over
+   * reports `api`, and recording the request would book a paid call as a saving.
+   *
+   * Absent on every run that did not offer the file to a seat, which is every run before
+   * `videoSub` and every one whose file was too big for one.
+   */
+  gatewayRoute?: GatewayRoute;
+  gatewayFallback?: {
+    reason: 'failed-precondition' | 'no_key' | 'key_unusable';
+    /**
+     * Which route was left and which answered instead.
+     *
+     * Added before any run carried the field, deliberately: step C puts onbrowser's
+     * on-subscription seats in front of bloomwinnow's paid route, with the direct call last, and
+     * at three routes `reason` alone stops being readable — it says why a run left a route and
+     * not what fell back to what. Cheap now, awkward once runs exist with the one-field shape.
+     *
+     * The names are routes, not providers, because a provider can offer more than one: the paid
+     * API and the on-subscription seats are both bloomwinnow and they fail for different
+     * reasons.
+     */
+    from: GatewayRoute;
+    to: GatewayRoute;
+    at: T;
   };
   error: string | null;
   failureKind?: RunFailureKind | null;
@@ -1059,6 +1291,14 @@ export type TaskType =
   | 'filmot_corpus'
   /** Arm A-prime: the same Gemini analysis, from a downloaded file rather than a URL. */
   | 'gemini_file_analyze'
+  /**
+   * One subscription-seat re-ask for a video the paid Gemini route refused on content.
+   *
+   * A separate type rather than a flag on `gemini_file_analyze`, so the once-only guard can
+   * be a query on this type alone. It runs *after* the free report is published and
+   * supersedes it on success, which is why a failure here costs a reader nothing.
+   */
+  | 'gemini_web_reask'
   /**
    * The eyes transcript for an agentic report, cut into windows and run on the worker.
    *

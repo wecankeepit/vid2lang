@@ -86,18 +86,6 @@ export async function spentThisMonthUsd(
   return total + (await eyesSpentThisMonthUsd(engine, now));
 }
 
-/**
- * What the eyes API has billed this month, for the budget it shares with everything else.
- *
- * **Eyes requests are not runs.** They have no job and no run document, so the sum
- * above could never see them: a month of $20 in runs and $4 of eyes spend read as $20, and a
- * $2 window was admitted against a $25 cap that was already $1 short. They are written by the
- * worker into `eyesSpend/{eyesId}__{attempt}`, one document per attempt (a `fresh` or a retry
- * reuses the request's id, which is why the ledger is not a field on the request).
- *
- * Eyes paid calls go to Gemini on the Gemini key, so only that engine's budget carries them.
- * A single-field equality on a top-level collection is automatically indexed.
- */
 export async function eyesSpentThisMonthUsd(engine: Engine, now: Date = new Date()): Promise<number> {
   if (engine !== 'gemini') return 0;
   const snapshot = await db.collection(EYES_SPEND).where('month', '==', eyesMonth(now)).get();

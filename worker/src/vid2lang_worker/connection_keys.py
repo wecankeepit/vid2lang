@@ -1,6 +1,6 @@
 """A user's stored connection key, opened for one task and then let go.
 
-`docs/MULTI-USER.md` §3.1 and worker2's `packages/shared/src/connectionKeys.ts`
+`docs/MULTI-USER.md` §3.1 and `packages/shared/src/connectionKeys.ts`
 (`docs/CONNECTION-KEYS.md`). The key a user connects (their OpenRouter key) is stored by
 Functions, envelope-encrypted, at `users/{uid}/connectionKeys/{name}`:
 

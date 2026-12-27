@@ -1,4 +1,11 @@
-"""OpenRouter pieces are shown a little of the video past each inner boundary, then trimmed."""
+"""OpenRouter pieces are shown a little of the video past each inner boundary, then trimmed.
+
+A cut half a second before the end of a piece was missed by the piece it ended, and the next
+piece began after it (live check 2026-12-19, Chaplin 70-100 s, the cut at 99.52 s). Both
+OpenRouter routes (the cut file and the link) now ask for `OVERLAP_SECONDS` more on each side of
+an inner boundary and keep only the span they own (`eyes_v1.trim_to_span`). Seat and owner pieces
+are cut exactly as they always were.
+"""
 
 from __future__ import annotations
 
@@ -139,40 +146,42 @@ class Pieces(LinkBackend):
             answered_by=r.AnsweredBy(tier=r.TIER_PAID, surface="openrouter", channel="api",
                                      model="google/gemini-3.5-flash"),
             model="google/gemini-3.5-flash", cost_usd=0.2, cost_complete=True, ledgered=True,
-            way="file",
+            way="file", free=False,
         )
         return got
 
 
 class TestTheCutFileRoute:
-    def run(self, source: Path, **req: Any) -> tuple[Any, Pieces]:
+    def run(self, source: Path, *, seats: bool, **req: Any) -> tuple[Any, Pieces]:
         backend = Pieces()
         h = rig(backend, FakeDb(paid_request(start=0.0, end=40.0, **req)),
-                fetch=lambda _p, _w: source)
+                fetch=lambda _p, _w: source, seats=seats)
+        h.seats_on = seats
         h.run()
         assert h.db.doc["status"] == "done", h.db.doc.get("failure")
         return h, backend
 
-    def test_each_piece_is_shown_some_of_its_neighbours(self, source: Path) -> None:
-        h, backend = self.run(source, durationSeconds=40.0)
+    def test_a_seatless_worker_shows_each_piece_some_of_its_neighbours(self, source: Path) -> None:
+        h, backend = self.run(source, seats=False, durationSeconds=40.0)
         first, second = (ask.media.end_s for ask in backend.ranges)  # type: ignore[union-attr]
         assert 31.0 <= first <= 33.5, "30 s and its 1.5 s of context after"
         assert 11.5 <= second <= 13.5, "10 s and 1.5 s of context before, from the keyframe"
 
     def test_the_windows_it_stores_are_the_pieces_not_the_context(self, source: Path) -> None:
-        h, _ = self.run(source, durationSeconds=40.0)
+        h, _ = self.run(source, seats=False, durationSeconds=40.0)
         assert [(w["start"], w["end"]) for w in h.db.doc["windows"]] == [(0.0, 30.0), (30.0, 40.0)]
 
     def test_a_point_on_the_requests_last_second_is_kept(self, source: Path) -> None:
         backend = Pieces([range_answer(31.7), answer_of([(0, 6), (6, 12.0)], [12.0])])
         h = rig(backend, FakeDb(paid_request(start=0.0, end=40.0, durationSeconds=40.0)),
-                fetch=lambda _p, _w: source)
+                fetch=lambda _p, _w: source, seats=False)
+        h.seats_on = False
         h.run()
         assert h.db.doc["status"] == "done", h.db.doc.get("failure")
         assert h.db.doc["result"]["events"][-1]["start"] == 40.0
 
     def test_the_result_is_contiguous_with_no_shot_in_two_pieces(self, source: Path) -> None:
-        h, _ = self.run(source, durationSeconds=40.0)
+        h, _ = self.run(source, seats=False, durationSeconds=40.0)
         shots = h.db.doc["result"]["shots"]
         assert shots[0]["start"] == 0.0 and shots[-1]["end"] == 40.0
         for before, after in zip(shots, shots[1:], strict=False):
@@ -180,6 +189,12 @@ class TestTheCutFileRoute:
         events = h.db.doc["result"]["events"]
         starts = [e["start"] for e in events]
         assert starts == sorted(starts) and len(set(starts)) == len(starts)
+
+    def test_a_worker_with_seats_cuts_exactly_what_it_always_did(self, source: Path) -> None:
+        """One seat-sized unit: the whole 40 s asked once, not chunked into paid-sized pieces."""
+        _, backend = self.run(source, seats=True, durationSeconds=40.0)
+        [only] = backend.ranges
+        assert only.media is not None and only.media.end_s >= 40.0 and not only.media.start_s
 
 
 def absolute_answer(start: float, cut: float, end: float, event: float) -> str:

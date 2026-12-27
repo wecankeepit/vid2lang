@@ -17,8 +17,9 @@ from typing import Any
 import pytest
 from google.cloud import firestore
 
+from vid2lang_worker import bloomwinnow_video as bv
 from vid2lang_worker import budget, eyes_range
-from vid2lang_worker import router as r
+from vid2lang_worker.eyes import Usage
 from vid2lang_worker.eyes_range import Deps
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -135,22 +136,21 @@ class FakeDb:
         return self.docs["eyesRequests"][EYES_ID]
 
 
-class FakeGateway(r.Router):
-    """A router over one backend that answers from a queue (or raises), remembering every ask."""
+class FakeGateway:
+    """Answers each ask from a queue of jobs (or raises), remembering every ask."""
 
     def __init__(self, *jobs: Any) -> None:
-        super().__init__(self)  # type: ignore[arg-type]
         self.jobs = list(jobs)
-        self.asks: list[r.Ask] = []
+        self.asks: list[dict[str, Any]] = []
 
-    def ask(self, ask: r.Ask) -> r.Answer:
-        self.asks.append(ask)
+    def ask(self, **kw: Any) -> Any:
+        self.asks.append(kw)
         job = self.jobs.pop(0)
         if isinstance(job, BaseException):
             raise job
         return job
 
-    def read(self, answer: r.Answer, wait_s: int = 45) -> r.Answer:
+    def read(self, video_id: str, wait_seconds: int = 0) -> Any:
         raise AssertionError("every job here is finished on ask")
 
 
@@ -202,27 +202,24 @@ SOUND_ANSWER = json.dumps(
 )
 
 
-MODEL = "google/gemini-3.5-flash"
-
-
-def job(answer: str, cost: float = 0.0, **kw: Any) -> r.Answer:
+def job(answer: str, **kw: Any) -> Any:
     fields: dict[str, Any] = {
-        "status": r.STATUS_DONE, "finished": True, "answer": answer, "model": MODEL,
-        "answered_by": r.AnsweredBy(
-            tier=r.TIER_PAID, surface="openrouter", channel="api", model=MODEL
-        ),
-        "way": "file", "saw": "video", "cost_usd": cost, "fps": None,
+        "status": "done", "finished": True, "video_id": "j1", "answer": answer,
+        "answered_by": "cli", "way": "file", "saw": "video", "cost_usd": 0.0, "fps": None,
+        "seat": {"surface": "antigravity", "model": "gemini-4-neon-high"},
+        "searched": False, "usage": {},
     }
     fields.update(kw)
-    return r.Answer(**fields)
+    return bv.VideoJob(**fields)
 
 
-def paid_job(answer: str, cost: float = 0.4, **kw: Any) -> r.Answer:
-    return job(answer, cost, **kw)
+def paid_job(answer: str, cost: float = 0.4, **kw: Any) -> Any:
+    kw.setdefault("usage", {"inputTokens": 1000, "outputTokens": 2000})
+    return job(answer, answered_by="api", way=None, seat={}, cost_usd=cost, **kw)
 
 
-def declined() -> r.Answer:
-    return r.Answer(status=r.STATUS_FAILED, finished=True, declined=True, reason="over_cap")
+def declined() -> Any:
+    return bv.VideoJob(status="refused", finished=True, video_id="j0", reason="no_seat")
 
 
 # --------------------------------------------------------------------------- the harness
@@ -254,7 +251,7 @@ def request(**over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "source": {"kind": "youtube", "videoId": "vid11111111"},
         "mode": "range", "start": 5.0, "end": 25.0, "grain": "shot",
-        "allowPaid": True, "maxCostUsd": None, "durationSeconds": 40.0,
+        "allowPaid": False, "maxCostUsd": None, "durationSeconds": 40.0,
     }
     base.update(over)
     return base
@@ -265,6 +262,7 @@ class Harness:
         self.db, self.gateway = db, gateway
         self.uploaded: list[str] = []
         self.deleted: list[str] = []
+        self.seats_on = True
         self.deps = Deps(
             storage=None,
             gateway=gateway,
@@ -283,6 +281,7 @@ class Harness:
             upload=self._upload,
             delete_object=self.deleted.append,
             transcript=lambda _v: over.get("transcript"),
+            seats_enabled=lambda: self.seats_on,
         )
 
     def _upload(self, path: Path, key: str) -> tuple[str, str]:
@@ -302,7 +301,7 @@ def make(source: Path, *jobs: Any, db: FakeDb | None = None, **over: Any) -> Har
 # ------------------------------------------------------------------------------ the tests
 
 
-class TestAnAnswer:
+class TestASeatAnswers:
     def test_the_request_is_done_with_one_window_and_absolute_times(self, source: Path) -> None:
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         h.run()
@@ -310,7 +309,7 @@ class TestAnAnswer:
         assert doc["status"] == "done" and doc["failure"] is None
         assert doc["finishedAt"] == "SERVER_TIMESTAMP" and doc["startedAt"] == "SERVER_TIMESTAMP"
         [window] = doc["windows"]
-        assert window["route"] == "paid" and window["costUsd"] == 0
+        assert window["route"] == "subscription" and window["costUsd"] == 0
         # asked 5-25, the keyframe at or before 5 is 4, so zero is 4 and the window clips to 5.
         assert window["madeFrom"]["clip"] == {"startSeconds": 4.0, "offsetExact": True}
         first = doc["result"]["shots"][0]
@@ -333,38 +332,46 @@ class TestAnAnswer:
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         h.run()
         assert h.deleted and h.deleted[0].startswith("handoff/")
-        prompt = h.gateway.asks[0].prompt
+        prompt = h.gateway.asks[0]["prompt"]
         assert "SPAN 0 to 21" in prompt, "the clip began at 4, so it is 21 s long, from 0"
-        assert h.gateway.asks[0].media.start_s == 0.0
+        assert h.gateway.asks[0]["video"]["start"] == 0.0
 
     def test_no_transcript_wording_only_when_there_are_no_lines(self, source: Path) -> None:
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         h.run()
-        assert "NO TRANSCRIPT" in h.gateway.asks[0].prompt
+        assert "NO TRANSCRIPT" in h.gateway.asks[0]["prompt"]
         assert h.db.doc["windows"][0]["madeFrom"]["transcriptLines"] == 0
         with_lines = {"segments": [{"start_seconds": 6, "end_seconds": 8, "text": "hello"}]}
         h2 = make(source, job(range_answer(21.0)), job(SOUND_ANSWER), transcript=with_lines)
         h2.run()
-        assert "NO TRANSCRIPT" not in h2.gateway.asks[0].prompt
+        assert "NO TRANSCRIPT" not in h2.gateway.asks[0]["prompt"]
         assert h2.db.doc["windows"][0]["madeFrom"]["transcriptLines"] == 1
-        assert h2.gateway.asks[0].media.transcript == [{"start": 2.0, "end": 4.0, "text": "hello"}]
+        assert h2.gateway.asks[0]["transcript"] == [{"start": 2.0, "end": 4.0, "text": "hello"}]
+
+    def test_a_seat_only_ask_has_no_paid_leg(self, source: Path) -> None:
+        h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
+        h.run()
+        assert h.gateway.asks[0]["channel"] == ["web", "cli"]
+        assert "processing" not in h.gateway.asks[0]["video"]
 
 
 class TestSound:
-    def test_a_credited_route_is_asked_a_second_time_and_its_entries_carry_the_window(
+    def test_a_credited_seat_is_asked_a_second_time_and_its_entries_carry_the_window(
         self, source: Path
     ) -> None:
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         h.run()
         assert len(h.gateway.asks) == 2
-        assert "SOUND 0 to 21" in h.gateway.asks[1].prompt
+        assert "SOUND 0 to 21" in h.gateway.asks[1]["prompt"]
         [event] = h.db.doc["result"]["sound"]["events"]
         assert event["window"] == 0
 
     @pytest.mark.parametrize(
         "kw",
         [
+            {"seat": {"surface": "chatgpt.com"}},
             {"way": "frames", "fps": 1.0},
+            {"seat": {}},
         ],
     )
     def test_an_uncredited_route_is_not_asked_and_sound_is_not_called_missing(
@@ -406,8 +413,8 @@ class TestFencing:
         gateway = FakeGateway(job(range_answer(21.0)), job(SOUND_ANSWER))
         original = gateway.ask
 
-        def ask_then_supersede(ask: Any) -> Any:
-            result = original(ask)
+        def ask_then_supersede(**kw: Any) -> Any:
+            result = original(**kw)
             db.doc["attempt"] = 2  # Functions started attempt 2 while this ask was out
             return result
 
@@ -438,25 +445,37 @@ class TestTypedFailures:
         assert fail["reason"] == "range_beyond_video" and "40.0 s" in fail["message"]
         assert h.gateway.asks == []
 
-    def test_inference_unavailable_carries_what_paid_would_cost(self, source: Path) -> None:
-        h = make(source, db=FakeDb(request(allowPaid=False)))
+    def test_seats_unavailable_carries_what_paid_would_cost(self, source: Path) -> None:
+        h = make(source, declined())
         h.run()
         fail = self.failure(h)
-        assert fail["reason"] == "inference_unavailable"
+        assert fail["reason"] == "seats_unavailable"
         option = fail["paidOption"]
         assert option["wouldPass"] is True and option["capUsd"] > 0
         assert option["month"]["limitUsd"] == CAP
-        assert h.gateway.asks == [], "a request that does not allow paid asks nothing"
+        assert h.gateway.asks[0]["channel"] == ["web", "cli"], "never a paid ask by default"
+
+    def test_a_seats_only_ask_that_ends_with_no_answer_is_no_seat_answered(
+        self, source: Path
+    ) -> None:
+        """Seen live: 8 asks at once, a seat's 25-minute deadline passed and the job finished
+        with an error and no answer. That is seats_unavailable (with its price), not bad output."""
+        none = bv.VideoJob(status="failed", finished=True, video_id="j9", error="deadline spent")
+        h = make(source, none)
+        h.run()
+        fail = self.failure(h)
+        assert fail["reason"] == "seats_unavailable" and "deadline spent" in fail["message"]
+        assert fail["paidOption"]["estimatedCostUsd"] > 0
 
     def test_a_paid_ask_that_ends_with_no_answer_stays_invalid_output(self, source: Path) -> None:
-        none = r.Answer(status="failed", finished=True, error="engine error")
+        none = bv.VideoJob(status="failed", finished=True, video_id="j9", error="engine error")
         h = make(source, none, db=FakeDb(request(allowPaid=True)))
         h.run()
         assert self.failure(h)["reason"] == "invalid_output"
         assert "engine error" in self.failure(h)["message"]
 
     def test_a_blocked_window_is_typed_and_not_merged(self, source: Path) -> None:
-        h = make(source, r.Answer(status="refused", finished=True, refusal_kind="recitation"))
+        h = make(source, bv.VideoJob(status="refused", finished=True, refusal_kind="recitation"))
         h.run()
         assert self.failure(h)["reason"] == "blocked_recitation"
 
@@ -477,7 +496,7 @@ class TestTypedFailures:
         self, source: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(eyes_range, "UNIT_DEADLINE_SECONDS", -1)
-        h = make(source, r.Answer(status="running", finished=False))
+        h = make(source, bv.VideoJob(status="running", finished=False, video_id="j"))
         h.run()
         assert self.failure(h)["reason"] == "timed_out"
 
@@ -499,18 +518,38 @@ class TestPaidMoney:
         db = db or FakeDb(request(allowPaid=True))
         return make(source, *jobs, db=db)
 
-    def test_a_closed_month_is_spend_held_with_nothing_sent_paid(
+    def test_the_manager_case_a_closed_month_still_lets_a_seat_answer(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """$20 of runs plus $4 of eyesSpend refuses a $2.85 window against $25, and a seat
+        still answers it: the ask goes to the seats alone and nothing is billed."""
+        monkeypatch.setattr(eyes_range, "v1_cap_usd", lambda *_a: 2.85)
+        db = FakeDb(request(allowPaid=True, start=5.0, end=39.0), runs=20.0)
+        db.docs["eyesSpend"]["other__1"] = {"month": budget.eyes_month(), "paidUsd": 4.0}
+        h = make(source, job(range_answer(35.0)), job(SOUND_ANSWER), db=db)
+        h.run()
+        assert h.gateway.asks[0]["channel"] == ["web", "cli"]
+        assert h.db.doc["status"] == "done" and h.db.doc["windows"][0]["route"] == "subscription"
+
+    def test_the_same_month_with_room_offers_the_paid_leg(self, source: Path) -> None:
+        db = FakeDb(request(allowPaid=True), runs=1.0)
+        h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER), db=db)
+        h.run()
+        assert h.gateway.asks[0]["channel"] == ["web", "cli", "api"]
+
+    def test_a_closed_month_and_no_seat_is_spend_held_with_nothing_sent_paid(
         self, source: Path
     ) -> None:
         db = FakeDb(request(allowPaid=True), runs=20.0)
         db.docs["eyesSpend"]["other__1"] = {"month": budget.eyes_month(), "paidUsd": 4.99}
-        h = make(source, db=db)
+        h = make(source, declined(), db=db)
         h.run()
         assert db.doc["failure"]["reason"] == "spend_held"
-        assert h.gateway.asks == []
+        assert all("api" not in a["channel"] for a in h.gateway.asks)
 
     def _two_paid_pieces(self, monkeypatch: pytest.MonkeyPatch) -> FakeDb:
         monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 20.0)
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
         monkeypatch.setattr(eyes_range, "v1_cap_usd", lambda *_a: 0.66)
         # $24 spent of $25: the first piece fits at 0.66, the second does not once 0.5 is billed.
         return FakeDb(request(allowPaid=True, start=5.0, end=39.0), runs=24.0)
@@ -539,7 +578,7 @@ class TestPaidMoney:
         assert warning["windows"] == [1] and "25.0" in warning["message"]
         assert doc["result"]["shots"], "the answered piece's content is delivered"
         assert max(s["end"] for s in doc["result"]["shots"]) <= 25.0 + 1e-6, "nothing invented"
-        assert len(h.gateway.asks) == 2
+        assert all("api" not in a["channel"] for a in h.gateway.asks[2:])
 
     def test_a_month_stop_with_nothing_answered_is_still_a_failure(
         self, source: Path, monkeypatch: pytest.MonkeyPatch
@@ -554,6 +593,7 @@ class TestPaidMoney:
         self, source: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 10.0)
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 10.0)
         monkeypatch.setattr(eyes_range, "v1_cap_usd", lambda *_a: 0.66)
         db = FakeDb(request(allowPaid=True, start=5.0, end=35.0), runs=24.0)
         h = make(
@@ -568,6 +608,64 @@ class TestPaidMoney:
         [warning] = [w for w in h.db.doc["warnings"] if w["code"] == "spend_held_partway"]
         assert warning["windows"] == [1, 2]
         assert h.db.doc["coverage"]["gaps"][-1] == {"start": 15.0, "end": 35.0}
+
+    def test_over_cap_stopped_after_an_answered_piece_is_still_a_failure(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 20.0)
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
+        db = FakeDb(request(allowPaid=True, start=5.0, end=39.0))
+        stopped = paid_job("partial", cost=0.6, reason="over_cap_stopped")
+        h = make(
+            source, paid_job(range_answer(21.0), cost=0.2), paid_job(SOUND_ANSWER, cost=0.01),
+            stopped, db=db,
+        )
+        h.run()
+        assert db.doc["status"] == "failed" and db.doc["failure"]["reason"] == "over_cap_stopped"
+
+    def test_every_seat_declining_partway_keeps_the_answered_pieces_too(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
+        db = FakeDb(request(allowPaid=False, start=5.0, end=39.0))
+        h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER), declined(), db=db)
+        h.run()
+        doc = db.doc
+        assert doc["status"] == "done" and doc["failure"] is None
+        assert [w["status"] for w in doc["windows"]] == ["done", "pending"]
+        assert doc["windows"][1] == {
+            "start": 25.0, "end": 39.0, "status": "pending", "route": None,
+            "costUsd": 0.0, "billUncertain": False, "madeFrom": {},
+        }
+        assert doc["coverage"]["complete"] is False
+        assert doc["coverage"]["gaps"][-1] == {"start": 25.0, "end": 39.0}
+        [warning] = [w for w in doc["warnings"] if w["code"].endswith("_partway")]
+        assert warning["code"] == "seats_unavailable_partway" and warning["windows"] == [1]
+        assert "paid route was not offered" in warning["message"]
+        assert doc["result"]["shots"], "the answered stretch is delivered"
+
+    def test_every_seat_declining_with_nothing_answered_is_still_a_failure(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
+        db = FakeDb(request(allowPaid=False, start=5.0, end=39.0))
+        h = make(source, declined(), db=db)
+        h.run()
+        assert db.doc["status"] == "failed"
+        assert db.doc["failure"]["reason"] == "seats_unavailable"
+        assert db.doc["failure"]["paidOption"]["estimatedCostUsd"] > 0
+
+    def test_a_block_partway_is_still_a_failure_whatever_was_answered(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the two stops that say "nothing more could be asked" keep the answered pieces."""
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
+        blocked = bv.VideoJob(status="refused", finished=True, refusal_kind="recitation")
+        db = FakeDb(request(allowPaid=False, start=5.0, end=39.0))
+        h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER), blocked, db=db)
+        h.run()
+        assert db.doc["status"] == "failed"
+        assert db.doc["failure"]["reason"] == "blocked_recitation"
 
     def test_would_pass_binds_on_the_last_piece_not_the_sum_of_caps(
         self, monkeypatch: pytest.MonkeyPatch
@@ -595,11 +693,48 @@ class TestPaidMoney:
         paid_writes = [f for n, _i, f in h.db.sets if n == "eyesSpend"]
         assert [round(f["paidUsd"], 2) for f in paid_writes] == [0.4, 0.5], "rewritten, not summed"
 
+    def test_over_cap_stopped_is_billed_uncertain_and_failed(self, source: Path) -> None:
+        stopped = paid_job(
+            "partial", cost=0.9, reason="over_cap_stopped", status="done",
+            usage={"inputTokens": 1000, "outputTokens": 10000},
+        )
+        h = self.ask_paid(source, stopped)
+        h.run()
+        fail = h.db.doc["failure"]
+        assert fail["reason"] == "over_cap_stopped" and "retryable" not in fail
+        spend = h.db.docs["eyesSpend"][f"{EYES_ID}__1"]
+        assert spend["billUncertain"] is True and spend["paidUsd"] >= 0.9
+        assert "result" not in h.db.doc or h.db.doc["result"] is None
+        [window] = h.db.doc["windows"]
+        assert window["status"] == "failed" and window["billUncertain"] is True
+        assert fail["windows"] == [0]
+
+    def test_an_over_cap_stop_with_no_figure_still_writes_that_something_was_billed(
+        self, source: Path
+    ) -> None:
+        stopped = paid_job("partial", cost=None, reason="over_cap_stopped", usage={})
+        h = self.ask_paid(source, stopped)
+        h.run()
+        spend = h.db.docs["eyesSpend"][f"{EYES_ID}__1"]
+        assert spend["billUncertain"] is True, "a floor of zero is still an uncertain bill"
+
+    def test_a_seat_answer_that_does_not_say_it_cost_nothing_is_counted_as_paid(
+        self, source: Path
+    ) -> None:
+        h = make(
+            source,
+            job(range_answer(21.0), cost_usd=None,
+                usage={"inputTokens": 1_000_000, "outputTokens": 0}),
+            job(SOUND_ANSWER, cost_usd=None, usage={}),
+        )
+        h.run()
+        assert h.db.docs["eyesSpend"][f"{EYES_ID}__1"]["paidUsd"] == pytest.approx(3.0)
+
     def test_max_cost_usd_lowers_the_cap_the_ask_is_sent_with(self, source: Path) -> None:
         db = FakeDb(request(allowPaid=True, maxCostUsd=0.55))
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER), db=db)
         h.run()
-        assert h.gateway.asks[0].spend.ceiling_usd == pytest.approx(0.55)
+        assert h.gateway.asks[0]["cap_usd"] == pytest.approx(0.55)
 
     def test_the_ceiling_is_the_requests_own_not_each_asks(self, source: Path) -> None:
         """maxCostUsd 0.9 with $0.4 already billed leaves 0.5 for the next paid ask."""
@@ -613,10 +748,10 @@ class TestPaidMoney:
         h = self.ask_paid(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         h.run()
         ask = h.gateway.asks[0]
-        assert ask.spend.allow_paid is True
-        assert ask.media.fps == 10.0 and ask.media.resolution == "low"
-        assert ask.media.processing is None, "agentic is unbounded and unmeasured on v1"
-        assert ask.max_output_tokens == 32768 and ask.spend.ceiling_usd == pytest.approx(0.66)
+        assert ask["channel"] == ["web", "cli", "api"]
+        assert ask["video"]["fps"] == 10.0 and ask["video"]["resolution"] == "low"
+        assert "processing" not in ask["video"], "agentic is unbounded and unmeasured on v1"
+        assert ask["max_output_tokens"] == 32768 and ask["cap_usd"] == pytest.approx(0.66)
 
     def test_a_paid_sound_ask_is_small(self, source: Path) -> None:
         h = self.ask_paid(
@@ -624,9 +759,9 @@ class TestPaidMoney:
         )
         h.run()
         sound = h.gateway.asks[1]
-        assert sound.max_output_tokens == 8192
-        assert sound.spend.ceiling_usd == pytest.approx(0.3)
-        assert sound.media.fps == 1.0, "sound reads no frames: 10 fps would only cost"
+        assert sound["channel"] == ["api"] and sound["max_output_tokens"] == 8192
+        assert sound["cap_usd"] == pytest.approx(0.3)
+        assert sound["video"]["fps"] == 1.0, "sound reads no frames: 10 fps would only cost"
 
     def test_the_price_comes_from_the_shared_constants(self) -> None:
         assert eyes_range.paid_pieces(75) == [30, 30, 15]
@@ -638,13 +773,38 @@ class TestPaidMoney:
 
 
 class TestUnitsAndIdentity:
+    def test_a_range_over_the_paid_size_is_only_ever_offered_to_seats(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 20.0)
+        db = FakeDb(request(allowPaid=True, start=0.0, end=40.0))
+        h = make(source, job(range_answer(40.0)), job(SOUND_ANSWER), db=db)
+        h.run()
+        assert h.gateway.asks[0]["channel"] == ["web", "cli"]
+
+    def test_when_no_seat_answers_it_is_split_into_paid_sized_pieces(
+        self, source: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 20.0)
+        db = FakeDb(request(allowPaid=True, start=0.0, end=40.0))
+        h = make(
+            source,
+            declined(),
+            paid_job(range_answer(21.0)), paid_job(SOUND_ANSWER, 0.05),
+            paid_job(range_answer(21.0, "m2"), 0.4), paid_job(SOUND_ANSWER, 0.05),
+            db=db,
+        )
+        h.run()
+        assert db.doc["status"] == "done"
+        assert [(w["start"], w["end"]) for w in db.doc["windows"]] == [(0.0, 20.0), (20.0, 40.0)]
+        assert "api" in h.gateway.asks[1]["channel"]
 
     def test_the_second_unit_is_told_the_movers_the_first_found(
         self, source: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 20.0)
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 20.0)
         db = FakeDb(request(start=0.0, end=40.0))
-        gray = {"way": "frames", "fps": 1.0}
+        gray = {"seat": {"surface": "chatgpt.com"}}
         h = make(
             source,
             job(range_answer(21.0), **gray),
@@ -652,9 +812,9 @@ class TestUnitsAndIdentity:
             db=db,
         )
         h.run()
-        second = h.gateway.asks[1].prompt
+        second = h.gateway.asks[1]["prompt"]
         assert "- m1: the skater (bowler hat)" in second and "next m2" in second
-        assert "KNOWN" not in h.gateway.asks[0].prompt
+        assert "KNOWN" not in h.gateway.asks[0]["prompt"]
         result = db.doc["result"]
         assert [m["id"] for m in result["movers"]] == ["m1"], "one identity for the request"
         second_unit_shots = result["shots"][2:]
@@ -683,6 +843,10 @@ class TestTheCut:
     def test_an_upload_is_fetched_not_downloaded_and_its_object_is_left_to_the_sweep(self) -> None:
         text = Path(eyes_range.__file__).read_text()
         assert "delete_object(upload" not in text
+
+
+def test_usage_import_is_used() -> None:
+    assert Usage().input_tokens == 0
 
 
 def test_the_task_type_is_claimable_and_has_a_handler() -> None:
@@ -774,9 +938,9 @@ class TestOverview:
         assert overview["parts"][-1]["end"] == 40.0, "contiguous to the end of the video"
         assert overview["cast"][0]["firstSeen"] == 2.0
         assert [t["at"] for t in overview["turns"]] == [20.0], "a turn outside the video is out"
-        assert h.gateway.asks[0].media.end_s == pytest.approx(40.0, abs=0.1)
-        assert "OVERVIEW of 40" in h.gateway.asks[0].prompt
-        ids = [a.request_id for a in h.gateway.asks]
+        assert h.gateway.asks[0]["video"]["end"] == pytest.approx(40.0, abs=0.1)
+        assert "OVERVIEW of 40" in h.gateway.asks[0]["prompt"]
+        ids = [a["request_id"] for a in h.gateway.asks]
         assert ids[0].split(":")[1:4] == ["overview", "a1", "0-40"], ids[0]
         assert ids[1].split(":")[1] == "sound" and len(set(ids)) == 2
 
@@ -790,7 +954,7 @@ class TestOverview:
     def test_an_uncredited_route_writes_no_heard_and_asks_no_sound(self, source: Path) -> None:
         h = make(
             source,
-            job(overview_answer(), way="frames"),
+            job(overview_answer(), seat={"surface": "chatgpt.com"}),
             db=overview_db(),
         )
         h.run(overview=True)
@@ -824,15 +988,15 @@ class TestOverview:
         h.run(overview=True)
         assert h.db.doc["failure"]["reason"] == "too_long_for_overview"
 
-    def test_no_paid_is_inference_unavailable_with_an_overview_price(
+    def test_no_seat_and_no_paid_is_seats_unavailable_with_an_overview_price(
         self, source: Path
     ) -> None:
-        h = make(source, db=overview_db(allowPaid=False))
+        h = make(source, declined(), db=overview_db())
         h.run(overview=True)
         fail = h.db.doc["failure"]
-        assert fail["reason"] == "inference_unavailable"
+        assert fail["reason"] == "seats_unavailable"
         assert fail["paidOption"]["estimatedCostUsd"] == pytest.approx(0.03 + 0.25 + 0.0003 * 40)
-        assert h.gateway.asks == []
+        assert h.gateway.asks[0]["channel"] == ["web", "cli"]
 
     def test_paid_overview_is_one_static_ask_and_is_written_to_eyes_spend(
         self, source: Path
@@ -841,8 +1005,8 @@ class TestOverview:
         h = make(source, paid_job(overview_answer(), cost=0.3), paid_job(MUSIC, cost=0.05), db=db)
         h.run(overview=True)
         ask = h.gateway.asks[0]
-        assert ask.max_output_tokens == 16384
-        assert ask.media.processing is None
+        assert ask["channel"] == ["web", "cli", "api"] and ask["max_output_tokens"] == 16384
+        assert "processing" not in ask["video"]
         assert db.docs["eyesSpend"][f"{EYES_ID}__1"]["paidUsd"] == pytest.approx(0.35)
 
     def test_a_non_answer_is_invalid_output(self, source: Path) -> None:
@@ -862,19 +1026,20 @@ class TestBeatGrainRequest:
         h = make(source, job(range_answer(21.0)), job(SOUND_ANSWER),
                  db=FakeDb(request(grain="beat")))
         h.run()
-        assert "BEAT GRAIN" in h.gateway.asks[0].prompt
+        assert "BEAT GRAIN" in h.gateway.asks[0]["prompt"]
         assert {w["code"] for w in h.db.doc["warnings"]} >= {"grain_order_only"}
         plain = make(source, job(range_answer(21.0)), job(SOUND_ANSWER))
         plain.run()
-        assert "BEAT GRAIN" not in plain.gateway.asks[0].prompt
+        assert "BEAT GRAIN" not in plain.gateway.asks[0]["prompt"]
 
 
 class TestAskIdentity:
-    """The spend ledger is keyed on the ask's id, so every ask of a request needs its own, and a
-    re-run of the same request must reproduce each."""
+    """A repeat gateway id rejoins its first job and silently returns its answer, so every ask
+    of a request needs its own id, and a re-run of the same request must reproduce each."""
 
     def paid_run(self, source: Path, monkeypatch: pytest.MonkeyPatch, eyes_id: str = EYES_ID):
         monkeypatch.setattr(eyes_range, "PAID_UNIT_SECONDS", 3.0)
+        monkeypatch.setattr(eyes_range, "SEAT_UNIT_SECONDS", 3.0)
         monkeypatch.setattr(eyes_range, "v1_cap_usd", lambda *_a: 0.66)
         jobs: list[Any] = []
         for _ in range(10):
@@ -883,7 +1048,7 @@ class TestAskIdentity:
         h.run()
         assert h.db.doc["status"] == "done", h.db.doc.get("failure")
         assert len(h.db.doc["windows"]) == 10
-        return [a.request_id for a in h.gateway.asks]
+        return [a["request_id"] for a in h.gateway.asks]
 
     def test_ten_pieces_make_twenty_distinct_ids_and_a_repeat_reproduces_them(
         self, source: Path, monkeypatch: pytest.MonkeyPatch
@@ -906,30 +1071,32 @@ class TestAskIdentity:
 
     def test_two_long_eyes_ids_sharing_a_prefix_still_differ(self) -> None:
         long = "x" * 200
-        a = eyes_range.ask_request_id("sound", long + "A", 1, 0, 5.0, 8.0)
-        b = eyes_range.ask_request_id("sound", long + "B", 1, 0, 5.0, 8.0)
+        a = eyes_range.ask_request_id("sound", long + "A", 1, 0, 5.0, 8.0, ["api"])
+        b = eyes_range.ask_request_id("sound", long + "B", 1, 0, 5.0, 8.0, ["api"])
         assert a != b and len(a) <= 128
 
-    def test_kind_attempt_and_span_each_change_the_id(self) -> None:
-        base = ("picture", "e", 1, 0, 5.0, 8.0)
+    def test_kind_attempt_span_and_channel_each_change_the_id(self) -> None:
+        base = ("picture", "e", 1, 0, 5.0, 8.0, ["web", "cli"])
         seen = {eyes_range.ask_request_id(*base)}
         for change in (
-            ("sound", "e", 1, 0, 5.0, 8.0),
-            ("picture", "e", 2, 0, 5.0, 8.0),
-            ("picture", "e", 1, 0, 5.0, 8.1),
-            ("picture", "e", 1, 0, 5.1, 8.0),
-            ("picture", "e", 1, 1, 5.0, 8.0),
+            ("sound", "e", 1, 0, 5.0, 8.0, ["web", "cli"]),
+            ("picture", "e", 2, 0, 5.0, 8.0, ["web", "cli"]),
+            ("picture", "e", 1, 0, 5.0, 8.1, ["web", "cli"]),
+            ("picture", "e", 1, 0, 5.1, 8.0, ["web", "cli"]),
+            ("picture", "e", 1, 1, 5.0, 8.0, ["web", "cli"]),
+            ("picture", "e", 1, 0, 5.0, 8.0, ["web", "cli", "api"]),
         ):
             seen.add(eyes_range.ask_request_id(*change))
-        assert len(seen) == 6
+        assert len(seen) == 7
 
 
 class TestLogging:
+    """The handler says what it did in worker.log: the seat chosen, the sound ask, the writes."""
 
     def lines(self, caplog: pytest.LogCaptureFixture) -> list[str]:
         return [r.getMessage() for r in caplog.records if r.name.endswith("eyes_range")]
 
-    def test_an_answer_logs_claim_unit_sound_and_done(
+    def test_a_seat_answer_logs_claim_unit_sound_and_done(
         self, source: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level("INFO")
@@ -937,23 +1104,23 @@ class TestLogging:
         h.run()
         text = "\n".join(self.lines(caplog))
         assert f"claimed {EYES_ID} attempt 1" in text
-        assert f"{EYES_ID} unit 0 [5.0-25.0] answered by {MODEL}" in text
-        assert "way=file" in text
-        assert f"unit 0: sound answered by {MODEL}" in text
+        assert f"{EYES_ID} unit 0 [5.0-25.0] asked web+cli, answered by cli (antigravity)" in text
+        assert "way=file" in text and "route=subscription" in text
+        assert "unit 0: sound asked web+cli" in text
         assert f"done {EYES_ID}: 1 windows (0 pending), $0.0000" in text
 
     def test_an_uncredited_route_says_why_there_was_no_sound_ask(
         self, source: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level("INFO")
-        h = make(source, job(range_answer(21.0), way="frames"))
+        h = make(source, job(range_answer(21.0), seat={"surface": "chatgpt.com"}))
         h.run()
         text = "\n".join(self.lines(caplog))
-        assert "no sound ask (way frames is not credited" in text
+        assert "no sound ask (route chatgpt.com/file is not credited" in text
 
     def test_a_failure_logs_its_reason(
         self, source: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level("INFO")
         make(source, declined()).run()
-        assert f"failed {EYES_ID}: spend_held" in "\n".join(self.lines(caplog))
+        assert f"failed {EYES_ID}: seats_unavailable" in "\n".join(self.lines(caplog))

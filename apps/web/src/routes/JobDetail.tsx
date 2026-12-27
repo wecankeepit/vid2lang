@@ -15,6 +15,9 @@ import {
   messageFor,
   queueFilePath,
   rerunEngine,
+  startWebReask,
+  webReaskStatus,
+  type WebReaskStatus,
 } from '../lib/callables.js';
 import { formatDuration, formatUsd } from '../lib/format.js';
 import { Progress, StatusPill } from './Jobs.js';
@@ -134,7 +137,8 @@ export default function JobDetail() {
           onDeleted={(summary) => {
             setDeleteNotice(summary);
             setConfirming(null);
-            // Nothing to clear:
+            // Nothing to clear: `deletable` is derived from a live subscription, so the rows
+            // leave on their own when Firestore says they have.
           }}
         />
       ) : null}
@@ -369,8 +373,63 @@ function ContentBlockActions({
   durationSeconds: number;
 }) {
   const gemini = estimateJobUsd(['gemini'], [durationSeconds]).gemini;
+  const [seat, setSeat] = useState<WebReaskStatus | null>(null);
+  const [queued, setQueued] = useState(false);
+
+  /**
+   * Asked once, when the block is drawn.
+   *
+   * The button cannot be *drawn* from the run document: whether a seat is reachable depends
+   * on the owner's switch, which no client can read (no Firestore rule exposes `config`).
+   * Without this the reader would press a button and only then be told subscriptions are
+   * off, which is the outcome the disabled state exists to prevent.
+   */
+  useEffect(() => {
+    let live = true;
+    void webReaskStatus(videoId, runId)
+      .then((status) => {
+        if (live) setSeat(status);
+      })
+      //: A failed status read must not render an enabled button. Left null, which draws
+      //: nothing at all, rather than guessing that the route is open.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [videoId, runId]);
+
   return (
     <div className="block-actions">
+      {/* The Twelve Labs button was here, and it was this page's whole answer to a content
+          block: a different vendor with different filters. It went when Twelve Labs was
+          retired on 2026-12-16. Asking Gemini again is now the only action this page offers,
+          and it is a weaker one — the same request that was already declined twice. */}
+      {/* The free option, above the paid one on purpose: a seat costs nothing and the paid
+          retry is the same request that was already refused twice. Drawn only once the status
+          call has answered, so the disabled state always has a real reason to show. */}
+      {queued ? (
+        <span className="muted small">
+          A subscription seat has been asked. The report will replace the transcript-only one
+          on its own if the seat answers.
+        </span>
+      ) : seat ? (
+        <>
+          <button
+            type="button"
+            className="link"
+            disabled={!seat.available}
+            //: Disabled and visible rather than hidden, so the reason is readable. A hidden
+            //: button reads as "this cannot be done" when the truth is "not just now".
+            title={seat.why ?? undefined}
+            onClick={() => {
+              void startSeatReask(videoId, runId).then((ok) => setQueued(ok));
+            }}
+          >
+            ask a subscription seat instead (free)
+          </button>
+          {seat.why ? <div className="muted small">{seat.why}</div> : null}
+        </>
+      ) : null}
       <button type="button" className="link" onClick={() => void rerun(videoId, 'gemini')}>
         ask Gemini again anyway (≈${gemini.toFixed(2)})
       </button>
@@ -381,6 +440,23 @@ function ContentBlockActions({
       </div>
     </div>
   );
+}
+
+/**
+ * Queue the one seat re-ask, reporting whether it actually got queued.
+ *
+ * Returns a boolean rather than swallowing the outcome, because the caller swaps the button
+ * for "a seat has been asked" and must not say that when the call was refused -- the switch
+ * can go off between the status read and the press, and the once-only guard can fire.
+ */
+async function startSeatReask(videoId: string, runId: string): Promise<boolean> {
+  try {
+    await startWebReask(videoId, runId);
+    return true;
+  } catch (error) {
+    window.alert(messageFor(error));
+    return false;
+  }
 }
 
 async function queueFile(videoId: string, runId: string): Promise<void> {

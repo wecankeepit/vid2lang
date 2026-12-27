@@ -1,6 +1,11 @@
 """The between-window ledger: a paid run is re-checked before every window and written down
 as each one lands.
 
+What these exist to catch is the thing that actually happened on 2026-12-17: bloomwinnow
+checks `capUsd` once, against its estimate, and stops nothing partway, so two agentic asks
+billed 1.12x and 2.75x the flat $0.35. A check made once before the first window cannot see
+that, and a run admitted with room spends straight through the cap.
+
 Fakes apply Firestore `Increment`s to an in-memory run document, so the ledger reads back
 exactly what it wrote. The month is a real `spent_this_month_usd` over a fake collection, so
 "this run is excluded once and added back once" is exercised and not assumed.
@@ -11,8 +16,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from gateway_fixtures import SHOTS, FakeGateway
 from google.cloud import firestore
 
+from vid2lang_worker import bloomwinnow_video as bv
 from vid2lang_worker import budget as budget_module
 from vid2lang_worker import eyes as eyes_module
 from vid2lang_worker.eyes import Usage, WindowResult
@@ -112,7 +119,7 @@ def month(others: float, this_run: float) -> tuple[FakeDb, FakeRunRef]:
     """A month holding `others` of other runs' spend and this run's own `this_run`.
 
     The run's document is *in* the month's runs, as it is in production, so the ledger has to
-    exclude it once and add it back once -- the double count the manager asked to be tested.
+    exclude it once and add it back once -- the double count to test for.
     """
     mine = {
         "runId": RUN_ID,
@@ -140,9 +147,11 @@ def run_windows(
     *,
     seconds: float,
     bills: Any,
+    free: bool = False,
     explode_at: int | None = None,
-) -> tuple[list[dict[str, Any]], Usage]:
-    """`eyes.run` with each window billing `bills(index)` dollars."""
+    stop_at: int | None = None,
+) -> tuple[list[dict[str, Any]], Usage, Usage]:
+    """`eyes.run` with each window billing `bills(index)` dollars, answered free or not."""
     seen = {"n": 0}
 
     def fake_window(_key: str, _uri: Any, start: float, end: float, *_a: Any, **_kw: Any) -> Any:
@@ -150,11 +159,16 @@ def run_windows(
         seen["n"] += 1
         if explode_at is not None and index == explode_at:
             raise eyes_module.EyesError("the window failed", "internal")
+        if stop_at is not None and index == stop_at:
+            raise eyes_module.EyesOverCapStopped(
+                "stopped past its budget", dollars(bills(index)), bills(index)
+            )
         return WindowResult(
             shots=[{"start": start, "end": end, "visible": "x"}],
             usage=dollars(bills(index)),
             started_at=start,
             ended_at=end,
+            answered_free=free,
         )
 
     monkeypatch.setattr(eyes_module, "analyze_window", fake_window)
@@ -180,7 +194,7 @@ class TestARunAdmittedWithRoomStopsBeforePassingTheCap:
         """The control: this is the failure, and it must be reproducible, or the tests below
         would pass for any implementation."""
         db, ref = month(others=10.0, this_run=1.5)
-        _, paid = run_windows(
+        _, _, paid = run_windows(
             monkeypatch, None, seconds=self.SECONDS, bills=lambda _i: self.BILL
         )
         month_total = 10.0 + 1.5 + paid.cost_usd
@@ -191,7 +205,7 @@ class TestARunAdmittedWithRoomStopsBeforePassingTheCap:
     ) -> None:
         db, ref = month(others=10.0, this_run=1.5)
         ledger = EyesLedger(db, ref, RUN_ID)
-        shots, paid = run_windows(
+        shots, _, paid = run_windows(
             monkeypatch, ledger, seconds=self.SECONDS, bills=lambda _i: self.BILL
         )
         final = budget_module.spent_this_month_usd(db, "gemini")
@@ -216,10 +230,10 @@ class TestARunAdmittedWithRoomStopsBeforePassingTheCap:
     def test_the_reservation_is_the_windows_cap_and_not_its_estimate(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """At $23.50 spent the estimate would fit ($24.45) and the cap would not ($26.35), and
-        agentic is the case where the estimate has been shown to run over -- so the cap is what
-        is reserved.
-        """
+        """A 300 s window estimates $0.95 and is admitted at $2.85 (3x, bloomwinnow's agentic
+        budget). At $23.50 spent the estimate would fit ($24.45) and the cap would not
+        ($26.35), and agentic is the case where the estimate has been shown to run over -- so
+        the cap is what is reserved."""
         db, ref = month(others=23.5, this_run=0.0)
         ledger = EyesLedger(db, ref, RUN_ID)
         assert eyes_module.estimate_cost_usd(300) == pytest.approx(0.95)
@@ -235,12 +249,35 @@ class TestARunAdmittedWithRoomStopsBeforePassingTheCap:
         assert verdict.allowed
 
 
+class TestASeatOnlyRunIsUnaffected:
+    def test_free_windows_run_to_the_end_and_charge_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db, ref = month(others=10.0, this_run=1.5)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        shots, total, paid = run_windows(
+            monkeypatch, ledger, seconds=3600.0, bills=lambda _i: 2.61, free=True
+        )
+        assert len(shots) == 12, "every window was made"
+        assert ledger.partial_record() is None
+        assert paid.cost_usd == 0
+        assert ref.doc["usage"]["estimatedCostUsd"] == pytest.approx(1.5, abs=1e-4), (
+            "the cap was not charged"
+        )
+        assert ref.doc["usage"]["eyesCostUsd"] == pytest.approx(0.0)
+        assert ref.doc["usage"]["paidEquivalentUsd"] == pytest.approx(total.cost_usd, abs=1e-3), (
+            "what it would have cost paid is still recorded"
+        )
+
+
 class TestWindowsAreWrittenAsTheyLand:
     def test_the_increments_sum_to_the_old_end_of_run_figure(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db, ref = month(others=1.0, this_run=0.0)
         ledger = EyesLedger(db, ref, RUN_ID)
+        # Mixed: seat, paid, seat, paid, paid -- a half-free run is a real shape.
+        free_at = {0, 2}
 
         def fake(_k: str, _u: Any, start: float, end: float, *_a: Any, **_kw: Any) -> Any:
             index = round(start / 300)
@@ -249,10 +286,11 @@ class TestWindowsAreWrittenAsTheyLand:
                 usage=dollars(0.4 + 0.07 * index),
                 started_at=start,
                 ended_at=end,
+                answered_free=index in free_at,
             )
 
         monkeypatch.setattr(eyes_module, "analyze_window", fake)
-        _, total = eyes_module.run(
+        _, total, paid = eyes_module.run(
             "key",
             "u",
             1500.0,
@@ -266,9 +304,24 @@ class TestWindowsAreWrittenAsTheyLand:
         assert usage["inputTokens"] == total.input_tokens
         assert usage["outputTokens"] == total.output_tokens
         # What the old code wrote, once, at the end:
-        assert usage["estimatedCostUsd"] == pytest.approx(round(total.cost_usd, 4), abs=1e-4)
+        assert usage["estimatedCostUsd"] == pytest.approx(round(paid.cost_usd, 4), abs=1e-4)
         assert usage["paidEquivalentUsd"] == pytest.approx(round(total.cost_usd, 4), abs=1e-4)
-        assert usage["eyesCostUsd"] == pytest.approx(round(total.cost_usd, 4), abs=1e-4)
+        assert usage["eyesCostUsd"] == pytest.approx(round(paid.cost_usd, 4), abs=1e-4)
+
+    def test_the_cap_is_charged_the_paid_half_and_the_equivalent_keeps_the_whole(
+        self,
+    ) -> None:
+        """Replaces a test that asserted this on the SOURCE TEXT of the old end-of-run write.
+        The two fields must come from different numbers: asserting a count of one expression
+        would pass again if both reverted to the same one."""
+        _, ref = month(others=0.0, this_run=0.0)
+        ledger = EyesLedger(None, ref, RUN_ID)
+        ledger.after_window(total=dollars(1.0), paid=dollars(0.25))
+        usage = ref.doc["usage"]
+        assert usage["estimatedCostUsd"] == pytest.approx(0.25, abs=1e-4)
+        assert usage["eyesCostUsd"] == pytest.approx(0.25, abs=1e-4)
+        assert usage["paidEquivalentUsd"] == pytest.approx(1.0, abs=1e-4)
+        assert usage["estimatedCostUsd"] != usage["paidEquivalentUsd"]
 
     def test_the_end_of_the_run_adds_no_usage_on_top(self) -> None:
         """The double count: window writes plus an end-of-run write of the totals would count
@@ -301,7 +354,7 @@ class TestWhatItDoesWhenItCannotLook:
         db, ref = month(others=1.0, this_run=0.0)
         db.fail = True
         ledger = EyesLedger(db, ref, RUN_ID)
-        shots, _ = run_windows(monkeypatch, ledger, seconds=900.0, bills=lambda _i: 0.5)
+        shots, _, _ = run_windows(monkeypatch, ledger, seconds=900.0, bills=lambda _i: 0.5)
         assert shots == [], "a spend that cannot be read is not evidence of room"
         record = ledger.partial_record()
         assert record is not None and record["reason"] == REASON_UNREADABLE
@@ -321,9 +374,10 @@ class TestWhatItDoesWhenItCannotLook:
 
 def test_run_with_no_hooks_behaves_as_it_did(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every existing caller passes none of the three."""
-    shots, total = run_windows(monkeypatch, None, seconds=900.0, bills=lambda _i: 0.5)
+    shots, total, paid = run_windows(monkeypatch, None, seconds=900.0, bills=lambda _i: 0.5)
     assert len(shots) == 3
     assert total.cost_usd == pytest.approx(1.5, abs=1e-3)
+    assert paid.cost_usd == pytest.approx(1.5, abs=1e-3)
 
 
 class TestTheTaskActuallyUsesIt:
@@ -336,8 +390,10 @@ class TestTheTaskActuallyUsesIt:
         monkeypatch: pytest.MonkeyPatch,
         others: float,
         bills: Any,
+        seat: bool = False,
+        stop_at: int | None = None,
     ) -> tuple[FakeRunRef, list[dict[str, Any]]]:
-        from vid2lang_worker import tasks
+        from vid2lang_worker import bloomwinnow_video, tasks
         from vid2lang_worker.queue import Task
 
         db, ref = month(others=others, this_run=1.5)
@@ -368,6 +424,14 @@ class TestTheTaskActuallyUsesIt:
         )()
         monkeypatch.setattr(tasks, "storage_for", lambda _c: storage)
         monkeypatch.setattr(tasks, "_user_settings", lambda _db: {"reportLanguage": None})
+        #: `seat=True` offers `["web","api"]` and a gateway object, so a closed paid leg has a seat
+        #: to fall to. The fake window below ignores the gateway; `run` only needs one to exist.
+        monkeypatch.setattr(
+            bloomwinnow_video, "client_for", lambda _c, _d: object() if seat else None
+        )
+        monkeypatch.setattr(bloomwinnow_video, "video_sub_enabled", lambda _db: False)
+        if seat:
+            monkeypatch.setattr(tasks, "eyes_channel_for_window", lambda *_a, **_k: ["web", "api"])
         # The check at the top is the OLD one and is not under test: let it through.
         monkeypatch.setattr(
             budget_module,
@@ -382,15 +446,21 @@ class TestTheTaskActuallyUsesIt:
             start: float,
             end: float,
             *_a: Any,
+            seats_only: bool = False,
             **_kw: Any,
         ) -> Any:
             index = seen["n"]
             seen["n"] += 1
+            if stop_at is not None and index == stop_at:
+                raise eyes_module.EyesOverCapStopped(
+                    "stopped past its budget", dollars(bills(index)), bills(index)
+                )
             return WindowResult(
                 shots=[{"start": start, "end": end, "visible": "x"}],
                 usage=dollars(bills(index)),
                 started_at=start,
                 ended_at=end,
+                answered_free=seats_only,
             )
 
         monkeypatch.setattr(eyes_module, "analyze_window", fake_window)
@@ -431,10 +501,242 @@ class TestTheTaskActuallyUsesIt:
         assert ref.doc["usage"]["estimatedCostUsd"] == pytest.approx(3.0, abs=1e-3)
 
 
+# === Near the cap, a seat still answers =====================================================
+
+
+class RecordingGateway(FakeGateway):
+    """Remembers what each ask was sent, which the shared fake throws away."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.calls: list[dict[str, Any]] = []
+
+    def ask(self, **kw: Any) -> Any:
+        self.calls.append(kw)
+        return super().ask(**kw)
+
+
+def seat_run(
+    monkeypatch: pytest.MonkeyPatch,
+    ledger: EyesLedger,
+    *,
+    seconds: float,
+    paid_bill: float = 2.61,
+    seat_declines_at: int | None = None,
+    channel: list[str] | None = None,
+    gateway: Any = ...,
+) -> tuple[list[dict[str, Any]], list[bool], list[dict[str, Any]]]:
+    """`eyes.run` where a window asked with the paid leg closed is answered free by a seat,
+    unless it is index `seat_declines_at`. Returns the shots, each window's `seats_only`, and
+    the `made_from` record."""
+    flags: list[bool] = []
+    made: list[list[dict[str, Any]]] = []
+
+    def fake(
+        _k: str,
+        _u: Any,
+        start: float,
+        end: float,
+        *_a: Any,
+        seats_only: bool = False,
+        **_kw: Any,
+    ) -> Any:
+        index = len(flags)
+        flags.append(seats_only)
+        if seats_only and index == seat_declines_at:
+            raise eyes_module.EyesSeatsDeclined("no seat would take it")
+        return WindowResult(
+            shots=[{"start": start, "end": end, "visible": "x"}],
+            usage=dollars(0.5 if seats_only else paid_bill),
+            started_at=start,
+            ended_at=end,
+            answered_free=seats_only,
+        )
+
+    monkeypatch.setattr(eyes_module, "analyze_window", fake)
+    shots, _, _ = eyes_module.run(
+        "key",
+        "https://youtu.be/x",
+        seconds,
+        None,
+        #: `...` means "a gateway exists"; `None` means there is none. The fake ignores it.
+        gateway=object() if gateway is ... else gateway,
+        channel=["web", "api"] if channel is None else channel,
+        before_window=ledger.before_window,
+        after_window=ledger.after_window,
+        on_partial=ledger.on_partial,
+        on_made_from=made.append,
+    )
+    return shots, flags, made[0] if made else []
+
+
+class TestNearTheCapASeatStillAnswers:
+    """The check reserves a window's $2.85 cap whatever answers it, so with less than $2.85 of
+    room it used to stop a run even when a seat would answer the window for nothing."""
+
+    def test_a_seat_answerable_window_completes_at_zero_when_the_paid_leg_is_closed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db, ref = month(others=23.5, this_run=0.0)  # $1.50 of room: under one window's $2.85
+        ledger = EyesLedger(db, ref, RUN_ID)
+        shots, flags, made = seat_run(monkeypatch, ledger, seconds=900.0)
+        assert len(shots) == 3, "every window was made"
+        assert flags == [True, True, True], "each was asked of a seat alone"
+        assert ledger.partial_record() is None, "a refusal of the paid leg is not a stop"
+        assert [m["seatsOnly"] for m in made] == [True, True, True]
+        assert "usage" not in ref.doc or ref.doc["usage"].get("estimatedCostUsd", 0) == 0, (
+            "the cap was charged nothing"
+        )
+        assert budget_module.spent_this_month_usd(db, "gemini") == pytest.approx(23.5)
+
+    def test_a_seat_that_declines_stops_the_run_with_budget_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db, ref = month(others=23.5, this_run=0.0)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        shots, flags, _ = seat_run(monkeypatch, ledger, seconds=900.0, seat_declines_at=1)
+        assert len(shots) == 1, "window 1 was answered, window 2 was not"
+        record = ledger.partial_record()
+        assert record is not None and record["reason"] == REASON_CAP
+        assert (record["windowsDone"], record["windowsPlanned"]) == (1, 3)
+        assert flags == [True, True], "the third window was never asked"
+
+    def test_the_paid_leg_is_used_while_there_is_room_and_closed_after(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # $18.0 + 0 own. Window 1: 18 + 2.85 ok, bills 2.61 (20.61). Window 2: 20.61 + 2.85 =
+        # 23.46 ok, bills 2.61 (23.22). Window 3: 23.22 + 2.85 > 25 -> closed, a seat answers.
+        db, ref = month(others=18.0, this_run=0.0)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        shots, flags, _ = seat_run(monkeypatch, ledger, seconds=1200.0)
+        assert len(shots) == 4
+        assert flags == [False, False, True, True]
+        assert ledger.partial_record() is None
+
+    def test_with_no_seat_on_offer_it_still_stops(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The paid leg is all that was on offer, so there is nothing to fall to."""
+        for channel, gateway in ((["api"], object()), (None, object()), (["web", "api"], None)):
+            db, ref = month(others=23.5, this_run=0.0)
+            ledger = EyesLedger(db, ref, RUN_ID)
+            shots, flags, _ = seat_run(
+                monkeypatch, ledger, seconds=900.0, channel=channel or [], gateway=gateway
+            )
+            assert shots == [] and flags == [], (channel, gateway)
+            record = ledger.partial_record()
+            assert record is not None and record["windowsDone"] == 0
+
+    def test_an_unreadable_month_still_lets_a_seat_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not being able to read the spend is a reason not to pay. It is no reason to refuse a
+        window that costs nothing."""
+        db, ref = month(others=1.0, this_run=0.0)
+        db.fail = True
+        ledger = EyesLedger(db, ref, RUN_ID)
+        shots, flags, _ = seat_run(monkeypatch, ledger, seconds=600.0)
+        assert len(shots) == 2 and flags == [True, True]
+        assert ledger.partial_record() is None
+
+
+class TestASeatsOnlyWindowCannotPay:
+    WINDOW = ("key", "https://youtu.be/x", 60.0, 360.0, "SYSTEM", "window {start} to {end}")
+
+    def _direct(self, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        from google import genai
+
+        built: list[int] = []
+
+        def client(**_kw: Any) -> Any:
+            built.append(1)
+            raise AssertionError("the direct path is the paid call")
+
+        monkeypatch.setattr(genai, "Client", client)
+        return built
+
+    def test_a_plumbing_refusal_never_falls_to_the_direct_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built = self._direct(monkeypatch)
+        gateway = FakeGateway(job=bv.VideoJob(status="refused", finished=True, reason="no_key"))
+        with pytest.raises(eyes_module.EyesSeatsDeclined):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"],
+                seats_only=True,
+            )
+        assert built == [], "the direct Gemini call is paid and must not be reached"
+
+    def test_the_control_without_seats_only_does_fall_back(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without this the test above would pass for a gateway that never fell back at all."""
+        built = self._direct(monkeypatch)
+        gateway = FakeGateway(job=bv.VideoJob(status="refused", finished=True, reason="no_key"))
+        with pytest.raises(AssertionError):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"]
+            )
+        assert built == [1]
+
+    @pytest.mark.parametrize(
+        "job",
+        [
+            bv.VideoJob(status="refused", finished=True, reason="no_seat"),
+            bv.VideoJob(status="refused", finished=True, reason="over_cap"),
+            bv.VideoJob(status="done", finished=True, answer=None),
+        ],
+    )
+    def test_any_failure_to_get_a_seat_answer_is_declined_not_failed(
+        self, monkeypatch: pytest.MonkeyPatch, job: Any
+    ) -> None:
+        self._direct(monkeypatch)
+        with pytest.raises(eyes_module.EyesSeatsDeclined):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=FakeGateway(job=job),
+                channel=["web", "api"], seats_only=True,
+            )
+
+    def test_a_bug_is_not_dressed_up_as_a_budget_stop(self) -> None:
+        gateway = FakeGateway(raises=TypeError("a bug in this module"))
+        with pytest.raises(TypeError):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"],
+                seats_only=True,
+            )
+
+    def test_the_ask_is_web_alone_with_no_paid_leg_fields(self) -> None:
+        paid = RecordingGateway(job=bv.VideoJob(status="done", finished=True, answer=SHOTS))
+        seat = RecordingGateway(job=bv.VideoJob(status="done", finished=True, answer=SHOTS))
+        for gateway, only in ((paid, False), (seat, True)):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"],
+                seats_only=only,
+            )
+        sent, was = seat.calls[0], paid.calls[0]
+        assert sent["channel"] == ["web"], "no api leg, so nothing here can bill"
+        for field in ("processing", "resolution"):
+            assert field not in sent["video"], f"a web-only ask refuses `{field}`"
+            assert field in was["video"], "and the paid ask still sends it"
+        assert sent["request_id"] != was["request_id"], (
+            "a seats-only ask must not rejoin a paid job for the same window"
+        )
+
+    def test_the_task_records_which_windows_were_seats_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ref, _ = TestTheTaskActuallyUsesIt()._drive(
+            monkeypatch, others=23.5, bills=lambda _i: 2.61, seat=True
+        )
+        assert ref.doc["stage"] == "rendering"
+        assert "eyesPartial" not in ref.doc
+        assert [w["seatsOnly"] for w in ref.doc["eyesMadeFrom"]] == [True, True, True]
+        # The run's own $1.50 analysis half, untouched: three seat windows added nothing.
+        assert ref.doc["usage"]["estimatedCostUsd"] == pytest.approx(1.5, abs=1e-4)
+
+
 class TestTheCapIsTheAgenticBudget:
-    """A cap below 3x is refused `over_cap` at $0, so every paid window would be refused: safe, and
-    no paid leg at all.
-    """
+    """bloomwinnow budgets a paid agentic ask at 3x its estimate and checks THAT against
+    `capUsd`, the month and the key's day. A cap below 3x is refused `over_cap` at $0, so
+    every paid window would be refused: safe, and no paid leg at all."""
 
     WINDOW = ("key", "https://youtu.be/x", 60.0, 360.0, "SYSTEM", "window {start} to {end}")
 
@@ -450,7 +752,7 @@ class TestTheCapIsTheAgenticBudget:
         )
 
     def test_it_is_still_held_under_the_per_ask_ceiling(self) -> None:
-        assert eyes_module.window_cap_usd(0, 10_000) == eyes_module.MAX_CAP_USD
+        assert eyes_module.window_cap_usd(0, 10_000) == bv.MAX_CAP_USD
 
     def test_every_window_is_budgeted_at_least_its_own_estimate_times_three(self) -> None:
         """What the old rule broke: at 2x, 300 s sent $1.90 against a $2.85 budget."""
@@ -459,6 +761,26 @@ class TestTheCapIsTheAgenticBudget:
                 seconds
             ) - 1e-9
 
+    def test_the_ask_sends_that_cap(self) -> None:
+        gateway = RecordingGateway(job=bv.VideoJob(status="done", finished=True, answer=SHOTS))
+        eyes_module.analyze_window(
+            *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"]
+        )
+        assert gateway.calls[0]["cap_usd"] == pytest.approx(2.85)
+        assert gateway.calls[0]["video"]["processing"] == "agentic"
+
+    def test_the_ledger_reserves_exactly_what_the_ask_sends(self) -> None:
+        """One definition: the figure the ledger refuses on is the figure on the wire."""
+        gateway = RecordingGateway(job=bv.VideoJob(status="done", finished=True, answer=SHOTS))
+        eyes_module.analyze_window(
+            *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"]
+        )
+        db, ref = month(others=24.0, this_run=0.0)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        assert ledger.before_window(0, 60.0, 360.0) is not None
+        assert ledger.refused is not None
+        assert ledger.refused.would_add_usd == pytest.approx(gateway.calls[0]["cap_usd"])
+
     def test_room_for_the_old_cap_but_not_the_new_is_now_refused(self) -> None:
         """$2.50 of room: the old $1.90 reserve admitted a window the new budget could not."""
         db, ref = month(others=22.5, this_run=0.0)
@@ -466,3 +788,245 @@ class TestTheCapIsTheAgenticBudget:
         assert ledger.before_window(0, 0.0, 300.0) is not None
         db, ref = month(others=22.1, this_run=0.0)  # $2.90 of room: fits 2.85
         assert EyesLedger(db, ref, RUN_ID).before_window(0, 0.0, 300.0) is None
+
+
+def _cancelled(cost: float = 1.95, **kw: Any) -> Any:
+    """A job bloomwinnow cancelled past its budget: billed, partial, and carrying an answer."""
+    return bv.VideoJob(
+        status=kw.pop("status", "refused"),
+        finished=True,
+        reason="over_cap_stopped",
+        cost_usd=cost,
+        answer=SHOTS,  # partial: must never be used
+        usage={
+            "inputTokens": 400_000,
+            "toolUseTokens": 100_000,
+            "outputTokens": 10_000,
+            "thoughtTokens": 20_000,
+        },
+        **kw,
+    )
+
+
+class TestAWindowStoppedPastItsBudgetIsBilledAndFailed:
+    WINDOW = TestTheCapIsTheAgenticBudget.WINDOW
+
+    def _direct(self, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        from google import genai
+
+        built: list[int] = []
+
+        def client(**_kw: Any) -> Any:
+            built.append(1)
+            raise AssertionError("the direct path is a second payment for the same window")
+
+        monkeypatch.setattr(genai, "Client", client)
+        return built
+
+    @pytest.mark.parametrize("status", ["refused", "failed", "cancelled", "done"])
+    def test_it_is_recognised_by_its_reason_and_carries_the_billed_usage(
+        self, monkeypatch: pytest.MonkeyPatch, status: str
+    ) -> None:
+        built = self._direct(monkeypatch)
+        gateway = FakeGateway(job=_cancelled(status=status))
+        with pytest.raises(eyes_module.EyesOverCapStopped) as raised:
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=gateway, channel=["web", "api"]
+            )
+        usage = raised.value.usage
+        # tool-use tokens bill as input and thinking as output, as for a finished window
+        assert (usage.input_tokens, usage.output_tokens) == (500_000, 30_000)
+        assert usage.cost_usd == pytest.approx(1.95)
+        assert raised.value.billed_usd == pytest.approx(1.95)
+        assert built == [], "it must not fall through to the direct Gemini path"
+
+    def test_it_is_not_held_and_not_plumbing(self) -> None:
+        """`over_cap` is refused unspent and retried later; this was spent."""
+        assert not bv.is_held_reason(bv.OVER_CAP_STOPPED)
+        assert bv.plumbing_reason(bv.OVER_CAP_STOPPED) is None
+        assert not issubclass(eyes_module.EyesOverCapStopped, eyes_module.EyesHeld)
+
+    def test_the_partial_answer_is_not_used(self) -> None:
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=FakeGateway(job=_cancelled()),
+                channel=["web", "api"],
+            )
+
+    def test_the_control_a_plain_over_cap_refusal_is_held_and_bills_nothing(self) -> None:
+        """Without this, the tests above would pass for any refusal at all."""
+        job = bv.VideoJob(status="refused", finished=True, reason="over_cap")
+        with pytest.raises(eyes_module.EyesHeld):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=FakeGateway(job=job),
+                channel=["web", "api"],
+            )
+
+    def test_a_seats_only_window_surfaces_it_instead_of_calling_it_declined(self) -> None:
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=FakeGateway(job=_cancelled()),
+                channel=["web", "api"], seats_only=True,
+            )
+
+    def test_the_ledger_records_what_it_billed_then_the_run_fails(self) -> None:
+        db, ref = month(others=5.0, this_run=1.5)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.run(
+                "key", "https://youtu.be/x", 300.0, None,
+                gateway=FakeGateway(job=_cancelled()), channel=["web", "api"],
+                before_window=ledger.before_window,
+                after_window=ledger.after_window,
+                on_partial=ledger.on_partial,
+            )
+        usage = ref.doc["usage"]
+        assert usage["inputTokens"] == 500_000
+        assert usage["outputTokens"] == 30_000
+        # the run's own $1.50 analysis half plus the cancelled window's $1.95
+        assert usage["estimatedCostUsd"] == pytest.approx(1.5 + 1.95, abs=1e-4)
+        assert usage["eyesCostUsd"] == pytest.approx(1.95, abs=1e-4)
+        assert budget_module.spent_this_month_usd(db, "gemini") == pytest.approx(
+            5.0 + 1.5 + 1.95, abs=1e-3
+        ), "the month's cap can see money that bought nothing"
+        assert ledger.partial_record() is None, "a failed window is not a quiet partial report"
+
+    def test_no_later_window_is_asked_and_nothing_is_merged(self) -> None:
+        gateway = FakeGateway(job=_cancelled())
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.run(
+                "key", "https://youtu.be/x", 900.0, None, gateway=gateway, channel=["api"]
+            )
+        assert gateway.asks == 1
+
+    def test_earlier_windows_stay_counted_beside_the_cancelled_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db, ref = month(others=5.0, this_run=1.5)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            run_windows(monkeypatch, ledger, seconds=900.0, bills=lambda _i: 1.0, stop_at=1)
+        assert ref.doc["usage"]["eyesCostUsd"] == pytest.approx(2.0, abs=1e-4)
+
+    def test_the_task_fails_loudly_and_has_already_written_the_spend(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not swallowed by the held or content-blocked handlers, and not paused: a paused run
+        is retried, and a retry rejoins the same cancelled job by its request id."""
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            TestTheTaskActuallyUsesIt()._drive(
+                monkeypatch, others=1.0, bills=lambda _i: 1.95, stop_at=1
+            )
+
+
+class TestTheBillOfAStoppedWindowIsAFloor:
+    """bloomwinnow takes a cancelled window's `costUsd` from the last usage it saw and says the
+    real bill may be higher. So the ledger records the larger of that and what the reported
+    tokens price to, and the window is marked as uncertain."""
+
+    WINDOW = TestTheCapIsTheAgenticBudget.WINDOW
+
+    def _stopped(self, job: Any) -> eyes_module.EyesOverCapStopped:
+        with pytest.raises(eyes_module.EyesOverCapStopped) as raised:
+            eyes_module.analyze_window(
+                *self.WINDOW, {"type": "object"}, gateway=FakeGateway(job=job),
+                channel=["web", "api"],
+            )
+        return raised.value
+
+    def test_a_cost_with_no_tokens_is_still_recorded(self) -> None:
+        job = bv.VideoJob(
+            status="failed", finished=True, reason="over_cap_stopped", cost_usd=1.2, over_cap=True
+        )
+        stopped = self._stopped(job)
+        assert (stopped.usage.input_tokens, stopped.usage.output_tokens) == (0, 0)
+        assert stopped.usage.cost_usd == pytest.approx(1.2)
+
+    def test_the_ledger_charges_it_and_the_month_sees_it(self) -> None:
+        db, ref = month(others=5.0, this_run=1.5)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        job = bv.VideoJob(
+            status="failed", finished=True, reason="over_cap_stopped", cost_usd=1.2, over_cap=True
+        )
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.run(
+                "key", "https://youtu.be/x", 300.0, None, gateway=FakeGateway(job=job),
+                channel=["api"], before_window=ledger.before_window,
+                after_window=ledger.after_window, on_partial=ledger.on_partial,
+            )
+        assert ref.doc["usage"]["estimatedCostUsd"] == pytest.approx(1.5 + 1.2, abs=1e-4)
+        assert ref.doc["usage"]["eyesCostUsd"] == pytest.approx(1.2, abs=1e-4)
+        assert ref.doc["usage"]["inputTokens"] == 0, "the tokens are not invented"
+
+    def test_the_larger_of_the_two_wins_in_both_directions(self) -> None:
+        tokens_only = _cancelled(cost=0.5)  # tokens price to $1.95
+        assert self._stopped(tokens_only).usage.cost_usd == pytest.approx(1.95)
+        reported_more = _cancelled(cost=3.1)
+        assert self._stopped(reported_more).usage.cost_usd == pytest.approx(3.1)
+        # and it is never counted twice: tokens plus the whole reported figure would be 5.05
+        assert self._stopped(reported_more).usage.cost_usd < 4.0
+
+    def test_a_difference_is_warned_about_and_agreement_is_not(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING"):
+            self._stopped(_cancelled(cost=3.1))
+        assert any("recording the larger" in r.getMessage() for r in caplog.records)
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            self._stopped(_cancelled(cost=1.95))
+        assert not any("recording the larger" in r.getMessage() for r in caplog.records)
+
+    def test_the_exception_says_the_bill_is_uncertain(self) -> None:
+        assert self._stopped(_cancelled()).bill_uncertain is True
+
+    def test_the_window_is_marked_in_the_provenance_and_the_others_are_not(self) -> None:
+        recorded: list[list[dict[str, Any]]] = []
+        db, ref = month(others=5.0, this_run=1.5)
+        ledger = EyesLedger(db, ref, RUN_ID)
+        done = bv.VideoJob(status="done", finished=True, answer=SHOTS)
+        seq = SequenceGateway([done, _cancelled(cost=1.95)])
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.run(
+                "key", "https://youtu.be/x", 600.0, None, gateway=seq, channel=["api"],
+                before_window=ledger.before_window, after_window=ledger.after_window,
+                on_partial=ledger.on_partial, on_made_from=recorded.append,
+            )
+        assert len(recorded) == 1
+        first, second = recorded[0]
+        assert first["billUncertain"] is False
+        assert second["billUncertain"] is True
+        assert second["stopped"] == "over_cap_stopped"
+        assert second["billedUsd"] == pytest.approx(1.95)
+        assert (second["start"], second["end"]) == (300.0, 600.0)
+
+    def test_a_failing_provenance_write_does_not_hide_the_failure(self) -> None:
+        def boom(_windows: Any) -> None:
+            raise RuntimeError("firestore down")
+
+        with pytest.raises(eyes_module.EyesOverCapStopped):
+            eyes_module.run(
+                "key", "https://youtu.be/x", 300.0, None,
+                gateway=FakeGateway(job=_cancelled()), channel=["api"], on_made_from=boom,
+            )
+
+
+class SequenceGateway(FakeGateway):
+    """Answers each ask with the next job, so a run can finish one window and lose the next."""
+
+    def __init__(self, jobs: list[Any]) -> None:
+        super().__init__(job=None)
+        self.jobs = jobs
+
+    def ask(self, **kw: Any) -> Any:
+        self.asks += 1
+        return self.jobs[self.asks - 1]
+
+
+def test_usage_add_carries_dollars_the_tokens_do_not_explain() -> None:
+    """Without this, a surplus could be recorded on one window and lost in any sum of windows."""
+    total = Usage()
+    total.add(Usage(input_tokens=1_000_000, extra_cost_usd=0.4))
+    total.add(Usage(extra_cost_usd=0.6))
+    assert total.cost_usd == pytest.approx(3.0 + 1.0)
+    assert total.token_cost_usd == pytest.approx(3.0)

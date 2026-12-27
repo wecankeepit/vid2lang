@@ -3,39 +3,14 @@ import { logger } from 'firebase-functions';
 import {
   COLLECTIONS,
   WORKER_STALE_AFTER_SECONDS,
-  paysForOwnAi,
+  bucketOf,
+  effectiveConnections,
   type Connections,
   type TimeLike,
 } from '@vid2lang/shared';
 import { db } from './firebase.js';
 import { owner as readOwner } from './owner.js';
 
-/**
- * When a user's machine is off, their waiting work moves to the cloud
- * (docs/MULTI-USER.md §3.4, "after stage 4").
- *
- * A task that names `local` (or no runner at all, which is the original local worker) and has
- * sat `pending` for longer than a threshold, while the machine it is waiting on has not been
- * heard from, is re-targeted to `cloud` **if its user has OpenRouter connected**. Without that
- * there is nobody to pay for the cloud's AI, so the work waits for the machine, as it should.
- * The owner is included once an OpenRouter account is connected.
- *
- * **Off until the cloud worker exists.** Re-targeting a task to a runner nobody is running
- * strands it, so nothing here acts unless `config/placement.takeoverEnabled` is `true`. The
- * manager turns it on when a cloud worker is claiming `cloud` tasks. Until then this function
- * runs, reads, and reports what it would have moved.
- *
- * Config, read each pass so changing it is data, not a deploy (`config/placement`):
- *   takeoverEnabled          false
- *   takeoverAfterMinutes     10
- *   heartbeatStaleSeconds    WORKER_STALE_AFTER_SECONDS
- *
- * What it will not do, each pinned by a test:
- *  - move a task a worker has claimed (the move is a transaction that re-reads the task);
- *  - move anything while the machine's heartbeat is fresh, however long the task has waited,
- *    because a busy machine is not an offline one;
- *  - move a task that is not `pending`, or already `cloud`, or for a user with no OpenRouter.
- */
 
 export interface PlacementConfig {
   takeoverEnabled: boolean;
@@ -113,7 +88,7 @@ export type TakeoverSkip =
   | 'already_cloud'
   | 'too_young'
   | 'unknown_runner'
-  | 'no_openrouter'
+  | 'not_bucket_iii'
   | 'machine_online';
 
 interface TaskLike {
@@ -126,7 +101,7 @@ interface TaskLike {
 /** The pure decision for one task. `null` means: move it. */
 export function takeoverSkip(
   task: TaskLike,
-  ownAi: boolean,
+  bucket: string,
   heartbeats: readonly Heartbeat[],
   now: Date,
   config: PlacementConfig,
@@ -138,7 +113,7 @@ export function takeoverSkip(
   if (runner !== undefined && !runner.startsWith('local:')) return 'unknown_runner';
   const created = task.createdAt instanceof Timestamp ? task.createdAt.toDate() : null;
   if (!created || now.getTime() - created.getTime() < config.takeoverAfterMinutes * 60_000) return 'too_young';
-  if (!ownAi) return 'no_openrouter';
+  if (bucket !== 'iii') return 'not_bucket_iii';
   if (!machineOffline(runner, heartbeats, now, config.heartbeatStaleSeconds)) return 'machine_online';
   return null;
 }
@@ -157,7 +132,7 @@ export interface TakeoverResult {
  */
 export async function moveTask(
   ref: FirebaseFirestore.DocumentReference,
-  ownAi: boolean,
+  bucket: string,
   uid: string | null,
   heartbeats: readonly Heartbeat[],
   now: Date,
@@ -166,7 +141,7 @@ export async function moveTask(
   return db.runTransaction(async (tx) => {
     const fresh = await tx.get(ref);
     const current = fresh.data() as (TaskLike & { runner?: unknown }) | undefined;
-    if (!current || takeoverSkip(current, ownAi, heartbeats, now, config) !== null) return false;
+    if (!current || takeoverSkip(current, bucket, heartbeats, now, config) !== null) return false;
     const from = typeof current.runner === 'string' && current.runner ? current.runner : 'mini';
     tx.update(ref, {
       runner: 'cloud',
@@ -192,9 +167,9 @@ export async function sweepOfflineTasks(now: Date = new Date(), limit = 500): Pr
   const heartbeats = await readHeartbeats();
 
   // Whose each task is, resolved once per user per pass.
-  const payers = new Map<string, boolean>();
+  const buckets = new Map<string, string>();
   let ownerUid: string | undefined;
-  const payerFor = async (uid: string | undefined): Promise<{ uid: string | null; ownAi: boolean }> => {
+  const bucketFor = async (uid: string | undefined): Promise<{ uid: string | null; bucket: string }> => {
     let resolved = uid;
     if (!resolved) {
       if (ownerUid === undefined) {
@@ -206,23 +181,23 @@ export async function sweepOfflineTasks(now: Date = new Date(), limit = 500): Pr
       }
       resolved = ownerUid || undefined;
     }
-    if (!resolved) return { uid: null, ownAi: false };
-    let ownAi = payers.get(resolved);
-    if (ownAi === undefined) {
+    if (!resolved) return { uid: null, bucket: 'none' };
+    let bucket = buckets.get(resolved);
+    if (bucket === undefined) {
       const user = (await db.collection(COLLECTIONS.users).doc(resolved).get()).data() as
-        | { connections?: Connections<TimeLike> | null }
+        | { owner?: boolean; connections?: Connections<TimeLike> | null }
         | undefined;
-      ownAi = paysForOwnAi(user, now);
-      payers.set(resolved, ownAi);
+      bucket = user ? bucketOf(effectiveConnections(user), now) : 'none';
+      buckets.set(resolved, bucket);
     }
-    return { uid: resolved, ownAi };
+    return { uid: resolved, bucket };
   };
 
   for (const doc of pending.docs) {
     result.looked += 1;
     const task = doc.data() as TaskLike & { uid?: unknown; runner?: unknown };
-    const { uid, ownAi } = await payerFor(typeof task.uid === 'string' && task.uid ? task.uid : undefined);
-    const why = takeoverSkip(task, ownAi, heartbeats, now, config);
+    const { uid, bucket } = await bucketFor(typeof task.uid === 'string' && task.uid ? task.uid : undefined);
+    const why = takeoverSkip(task, bucket, heartbeats, now, config);
     if (why) {
       skip(why);
       continue;
@@ -231,7 +206,7 @@ export async function sweepOfflineTasks(now: Date = new Date(), limit = 500): Pr
       result.wouldMove.push(doc.id);
       continue;
     }
-    const moved = await moveTask(doc.ref, ownAi, uid, heartbeats, now, config);
+    const moved = await moveTask(doc.ref, bucket, uid, heartbeats, now, config);
     if (moved) result.moved.push(doc.id);
     else skip('claimed');
   }

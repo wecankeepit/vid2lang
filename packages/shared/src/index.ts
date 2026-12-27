@@ -7,7 +7,7 @@ export * from './fingerprint.js';
 export * from './types/motion.js';
 export * from './types/heatmap.js';
 export * from './language.js';
-export * from './costNote.js';
+export * from './hearing.js';
 export * from './subtitles.js';
 export * from './upload.js';
 export * from './apikey.js';

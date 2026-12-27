@@ -1,9 +1,11 @@
 import { z } from 'zod';
 
 /**
- * The transcript floor: shared, engine-independent, and always the primary transcript in a report.
- * `gemini_nonverbatim` is the degraded case — a report produced while the worker was offline,
- * carrying the engine's own paraphrase until the worker upgrades it.
+ * The transcript floor: shared, engine-independent, and always the primary transcript in a
+ * report. YouTube captions where they exist (manual beats auto), the audio transcribed by a
+ * subscription seat where they do not (`bloomwinnow_audio`; before 2026-12-18 it was a local
+ * faster-whisper, whose `whisper_*` sources survive on older reports). `gemini_nonverbatim` is the degraded case — a report produced while the worker
+ * was offline, carrying the engine's own paraphrase until the worker upgrades it.
  */
 export const TranscriptSource = z.enum([
   'youtube_manual',
@@ -25,8 +27,13 @@ export const TranscriptSource = z.enum([
    * transcriber did not work".
    */
   'none_no_speech',
-  /** Verbatim speech, like Whisper's. */
-  'audio_transcript',
+  /**
+   * Made by asking bloomwinnow's audio route, one part at a time: a subscription seat, and
+   * last only a capped paid call. Which seat or model answered which part is on
+   * `Transcript.transcription`, so this name does not have to say it (and does not say
+   * `whisper_*`, which it is not). Verbatim speech, like Whisper's.
+   */
+  'bloomwinnow_audio',
 ]);
 export type TranscriptSource = z.infer<typeof TranscriptSource>;
 
@@ -47,8 +54,8 @@ export function transcriptSourceLabel(source: TranscriptSource | string | null):
       return 'captions (automatic)';
     case 'gemini_nonverbatim':
       return "engine's own words";
-    case 'audio_transcript':
-      return 'transcribed from the audio';
+    case 'bloomwinnow_audio':
+      return 'Subscription transcription';
     case null:
     case undefined:
       return '—';
@@ -72,6 +79,7 @@ export const TRANSCRIPT_CHECK_NAMES = [
   'coverage',
   'agreement',
   'whisper_agreement',
+  // The same comparison against the automatic track, for a `bloomwinnow_audio` transcript.
   'audio_agreement',
   'speech',
   // Added 2026-10-14 with the hint-regression fix, in `worker/.../transcript.py`.
@@ -216,8 +224,10 @@ export const TranscriptValidation = z.object({
 export type TranscriptValidation = z.infer<typeof TranscriptValidation>;
 
 /**
- * Default ceiling for `UserSettings.whisperMaxMinutes` (the key keeps its old name): the longest
- * video whose audio is transcribed. Mirrored in `worker/src/vid2lang_worker/transcript.py`.
+ * Default ceiling for `UserSettings.whisperMaxMinutes` (the key keeps its old name): the
+ * longest video whose audio is transcribed. Two hours: long enough that nothing in the
+ * calibration set comes close, short enough that a stray multi-hour upload cannot park the
+ * worker's queue, or spend a subscription seat for an afternoon. Mirrored in `worker/src/vid2lang_worker/transcript.py`.
  */
 export const DEFAULT_WHISPER_MAX_MINUTES = 120;
 
@@ -331,30 +341,46 @@ export const TranscriptAlignment = z.object({
 export type TranscriptAlignment = z.infer<typeof TranscriptAlignment>;
 
 /**
- * A part is at most 15 minutes; neighbours overlap, and `Transcript.transcription.seams` says how
- * each overlap was joined.
+ * One part of a `bloomwinnow_audio` transcript, as the audio ask answered it. A part is at most
+ * 15 minutes; neighbours overlap, and `Transcript.transcription.seams` says how each overlap
+ * was joined.
  */
 export const TranscriptionPart = z.object({
   index: z.number(),
   start: z.number(),
   end: z.number(),
+  /** `cli` or `web` for a subscription seat, `api` for the paid call. */
   answeredBy: z.string().nullable().optional(),
+  /** The seat's name, e.g. `Antigravity`. */
+  seat: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
+  mode: z.string().nullable().optional(),
+  /** False: the seat gave no usable times, so one segment spans the whole part. */
   timed: z.boolean(),
   schemaOk: z.boolean().nullable().optional(),
   repaired: z.boolean().optional(),
   segments: z.number().optional(),
   words: z.number().optional(),
+  /** Zero for a seat; the billed amount for the paid call. */
   costUsd: z.number(),
   jobId: z.string().nullable().optional(),
   requestId: z.string().nullable().optional(),
   wallSeconds: z.number().optional(),
+  passedOver: z
+    .array(
+      z.object({
+        site: z.string().nullable().optional(),
+        channel: z.string().nullable().optional(),
+        why: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
   paidLeg: z.string().nullable().optional(),
   measuredBudgetUsd: z.number().nullable().optional(),
 });
 export type TranscriptionPart = z.infer<typeof TranscriptionPart>;
 
-/** Absent for every other source. */
+/** How a `bloomwinnow_audio` transcript was made. Absent for every other source. */
 export const Transcription = z.object({
   via: z.string(),
   parts: z.array(TranscriptionPart).default([]),
@@ -388,6 +414,7 @@ export const Transcript = z.object({
   segments: z.array(TranscriptSegment),
   /** What the forced aligner established about these times, and about completeness. */
   alignment: TranscriptAlignment.nullable().optional(),
+  /** How the transcript was made part by part; present only for `bloomwinnow_audio`. */
   transcription: Transcription.nullable().optional(),
 });
 export type Transcript = z.infer<typeof Transcript>;

@@ -16,12 +16,15 @@ import {
   startOpenRouterConnect,
 } from '../lib/callables.js';
 import {
+  bucketFor,
+  bucketSentence,
   parseSpendCap,
   spendLimitView,
+  currentRoute,
   openrouterCard,
-  whoPaysSentence,
+  showRouteToggle,
 } from '../lib/connections.js';
-import { setSpendCap } from '../lib/connectionsWrite.js';
+import { setInferenceRoute, setSpendCap } from '../lib/connectionsWrite.js';
 import { useAuth } from '../lib/auth.js';
 import {
   chooseDriveFolder,
@@ -197,6 +200,10 @@ function DriveFolder() {
  * server and is never sent to this page again: what is shown is a label, a limit and a date.
  * Pasting a key is there for those who would rather not use the redirect, and the box is
  * emptied the moment it is sent.
+ *
+ * The route toggle is shown **only to someone who has both** bloomwinnow and OpenRouter.
+ * For anyone else it would be a control that does nothing, and saying so is not an
+ * explanation worth a place on the page.
  */
 function Connections() {
   const { user, profile } = useAuth();
@@ -209,6 +216,8 @@ function Connections() {
 
   const card = openrouterCard(profile);
   const limit = spendLimitView(profile);
+  const bucket = bucketFor(profile);
+  const route = currentRoute(profile);
 
   async function onConnect() {
     setBusy(true);
@@ -254,6 +263,19 @@ function Connections() {
     }
   }
 
+  async function onRoute(next: 'auto' | 'openrouter') {
+    if (!user) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await setInferenceRoute(user.uid, next);
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function onLimit() {
     if (!user) return;
     const usd = parseSpendCap(limitText);
@@ -276,7 +298,7 @@ function Connections() {
   return (
     <>
       <h2>AI connections</h2>
-      <p className="muted">{whoPaysSentence(profile)}</p>
+      <p className="muted">{bucketSentence(bucket)}</p>
       {error ? <p className="error">{error}</p> : null}
 
       {card ? (
@@ -328,13 +350,24 @@ function Connections() {
         </p>
       ) : null}
 
+      <div className="connection-card">
+        <p>
+          <strong>bloomwinnow</strong> &mdash; the AI plans you already pay for
+        </p>
+        <p className="muted small">
+          In a copy of vid2lang that you run yourself, <a href="https://bloomwinnow.web.app">bloomwinnow</a> can ask the
+          plans you are signed in to on a computer of your own, instead of a key that is billed for each use. The
+          program for that computer, onebrowser, isn&rsquo;t public yet. The README says how to turn it on.
+        </p>
+      </div>
+
       {limit.show ? (
         <div className="connection-card">
           <p>
             <strong>Monthly limit</strong> &mdash; {limit.capUsd === 0 ? 'nothing may be spent' : `${limit.capUsd.toLocaleString(undefined, { style: 'currency', currency: 'USD' })} a month`}
           </p>
           <p className="muted small">
-            vid2lang stops asking once this month&rsquo;s spend reaches it. It counts from the first of each month (UTC).
+            vid2lang stops asking the paid route once this month&rsquo;s spend, across everything you pay for, reaches it. It counts from the first of each month (UTC).
           </p>
           <div className="key-create">
             <input
@@ -350,6 +383,32 @@ function Connections() {
             </button>
           </div>
         </div>
+      ) : null}
+
+      {showRouteToggle(profile) ? (
+        <fieldset className="key-scopes">
+          <legend>Which answers first?</legend>
+          <label>
+            <input
+              type="radio"
+              name="route"
+              checked={route === 'auto'}
+              disabled={saving}
+              onChange={() => onRoute('auto')}
+            />{' '}
+            bloomwinnow first, OpenRouter only when it cannot
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="route"
+              checked={route === 'openrouter'}
+              disabled={saving}
+              onChange={() => onRoute('openrouter')}
+            />{' '}
+            OpenRouter only
+          </label>
+        </fieldset>
       ) : null}
     </>
   );

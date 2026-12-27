@@ -37,6 +37,7 @@ TASK_TYPES = (
     "align_captions",
     "filmot_corpus",
     "gemini_file_analyze",
+    "gemini_web_reask",
     "agentic_eyes",
     "eyes_range",
     "eyes_overview",
@@ -108,7 +109,6 @@ def runner_may_claim(data: dict[str, Any], runner: str | None) -> bool:
     """
     named = data.get("runner")
     if runner == RUNNER_CLOUD:
-        # The cloud worker takes what is aimed at it and nothing else.
         return named == RUNNER_CLOUD
     return not named or named == runner
 
@@ -319,6 +319,10 @@ class TaskQueue:
         uid: str | None = None,
     ) -> str:
         """Queue work, optionally not claimable until `not_before`.
+
+        `runner` and `uid` are the claiming task's own, passed on by anything queueing a
+        follow-up of it: a follow-up with neither would be claimed by the mini and run on the
+        owner's seats, for a cloud task that belongs to someone else.
 
         The worker queues its own follow-up work here -- a re-alignment after the aligner was
         unavailable. Functions queue the rest.

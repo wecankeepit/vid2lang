@@ -2,7 +2,7 @@
 
 `docs/MULTI-USER.md` §3.5: a user's spend never counts against another user's cap, and the
 owner's pot (the Gemini and Twelve Labs runs plus the eyes spend) is not read or written here.
-Agreed with worker2, who owns the Functions side and the caps:
+The Functions side holds the caps:
 
     users/{uid}/spend/{requestId}
       { backend, model, costUsd, costComplete, generationId, taskId, runId | null,
@@ -109,7 +109,11 @@ class SpendLedger:
         run_id: str | None,
         backend: str = "openrouter",
     ) -> bool:
-        """Write the ask's cost once. False when this id was already recorded."""
+        """Write the ask's cost once. False when this id was already recorded.
+
+        `backend` is who billed it: `openrouter`, or `bloomwinnow` for a user's own paid
+        bloomwinnow ask (the same collection, so the user's one cap sums both).
+        """
         from google.api_core import exceptions as gcloud_exceptions  # noqa: PLC0415
         from google.cloud import firestore  # noqa: PLC0415
 

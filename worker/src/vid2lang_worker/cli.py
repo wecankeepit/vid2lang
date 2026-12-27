@@ -809,8 +809,12 @@ def backfill_translations(config, apply: bool = False) -> int:  # noqa: ANN001 -
     key = primary_language(target)
     log.info("report language is %s%s", target, "" if apply else "  (dry run, --apply to write)")
 
-    # This one stays on Gemini. Production metadata translation goes
-    # through the gateway in translateText.ts; this is a developer command run by hand.
+    # Phase 16 deliberately leaves this one on Gemini. It is a bulk backfill over the whole
+    # videos collection, and every ask on bloomwinnow spends one of the key's daily runs
+    # (§15.2, 300 of them): a single pass over 240 videos would exhaust a day's ceiling before
+    # it finished and hold the rest, which is the opposite of what a backfill wants. Production
+    # metadata translation goes through the gateway in translateText.ts; this is a developer
+    # command run by hand.
     translator = Translator(config.gemini_api_key, target=target)
     changed = skipped = failed = 0
 

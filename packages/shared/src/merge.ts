@@ -19,6 +19,43 @@ export interface AnalyzedChunk {
   result: AnalysisResult;
 }
 
+/**
+ * One chunk of a video whose answer already carries absolute times (Arm A-prime, seats).
+ *
+ * **It has no offset field, and that is the design.** A subscription seat is told where its
+ * clip sits in the original and to answer in the original's timeline — §15.20: "an answer's
+ * times are the original's and a caller adds nothing" — so re-basing one of these shifts every
+ * timestamp twice. Giving this shape no offset to pass makes that unrepresentable rather than
+ * merely discouraged, which a default argument would not: a report whose chapters are an hour
+ * out still reads like a report, so this is a mistake that would ship.
+ */
+export interface AbsoluteChunk {
+  /** Absolute seconds at which this chunk's window starts. For the heading, never a shift. */
+  startSeconds: number;
+  endSeconds: number;
+  result: AnalysisResult;
+}
+
+/**
+ * Merge chunks whose answers are already in the original video's timeline.
+ *
+ * Its own entry point rather than a flag on `mergeChunks`, so neither path can quietly become
+ * the other. The only difference is that nothing is shifted; the joining, deduplication and
+ * ranged prose are identical, because those questions do not depend on whose clock the answer
+ * came on.
+ */
+export function mergeAbsoluteChunks(chunks: AbsoluteChunk[]): AnalysisResult {
+  return mergeOnOneClock(
+    chunks.map((chunk) => ({
+      labelStart: chunk.startSeconds,
+      endSeconds: chunk.endSeconds,
+      //: Zero, always. The seat already answered in absolute time.
+      rebaseBy: 0,
+      result: chunk.result,
+    })),
+  );
+}
+
 export function mergeChunks(chunks: AnalyzedChunk[]): AnalysisResult {
   return mergeOnOneClock(
     chunks.map((chunk) => ({

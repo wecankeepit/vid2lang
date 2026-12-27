@@ -12,6 +12,7 @@ import {
   type VideoDoc,
   transcriptFingerprint,
 } from '@vid2lang/shared';
+import { mergeStoredParts, partsNote } from '../lib/analysisParts.js';
 import { REGION } from '../lib/options.js';
 import { db } from '../lib/firebase.js';
 // Arm B settles runs for the same jobs Arm A does, so it uses Arm A's roll-up rather than a
@@ -48,14 +49,47 @@ export const onAnalysisReady = onDocumentUpdated(
     // stage alone. An agentic run publishes the analysis first and the eyes later; the
     // second arrival changes `eyesPath` rather than `analysisPath`, and both must render.
     const path = after.analysisPath;
-    if (!path || after.stage !== 'rendering') return;
+    /**
+     * A seat-chunked run arrives as parts instead of one path.
+     *
+     * A video too long for one seat ask is walked window by window on the worker, which
+     * stores each answer on its own and lists them here. The merge is below, with
+     * `mergeAbsoluteChunks` — in TypeScript, because doing it in Python as well would be the
+     * same behaviour implemented twice across a language boundary.
+     */
+    const parts = after.analysisParts ?? [];
+    if ((!path && !parts.length) || after.stage !== 'rendering') return;
     const eyesArrived = Boolean(after.eyesPath) && after.eyesPath !== before?.eyesPath;
-    if (before?.analysisPath === path && !eyesArrived) return;
+    //: The parts list is its own discriminator for a re-delivery, the way the path is for a
+    //: single analysis: same windows, same files, nothing new to render.
+    const partsKey = parts.map((p) => p.path).join('|');
+    const partsBefore = (before?.analysisParts ?? []).map((p) => p.path).join('|');
+    if (path ? before?.analysisPath === path && !eyesArrived : partsKey === partsBefore && !eyesArrived) {
+      return;
+    }
 
     const { videoId, runId } = event.params;
     const writer = storageWriter();
 
-    const raw = await writer.readReport(path);
+    /**
+     * One analysis, however many windows it was asked in.
+     *
+     * `mergeAbsoluteChunks`, never `mergeChunks`: a seat answers in the original video's
+     * timeline, so re-basing its times would shift every one of them twice — and a
+     * three-hour report whose chapters are an hour out still reads like a report, which is
+     * what makes that mistake the quiet one.
+     */
+    let raw: string | null;
+    if (parts.length) {
+      const merged = await mergeStoredParts(parts, (p) => writer.readReport(p));
+      if (!merged.ok) {
+        await fail(videoId, runId, merged.why);
+        return;
+      }
+      raw = JSON.stringify(merged.analysis);
+    } else {
+      raw = await writer.readReport(path as string);
+    }
     if (!raw) {
       await fail(videoId, runId, `no analysis stored at ${path}`);
       return;
@@ -117,18 +151,31 @@ export const onAnalysisReady = onDocumentUpdated(
       video,
       analysis,
       ...(eyes ? { eyes } : {}),
-      // Straight off the run, where the worker writes the record of a stop on the spending cap.
+      // Straight off the run, where the worker writes them: per-window provenance, and the
+      // record of a stop on the spending cap. Spread only when present -- see the function.
       ...eyesInputsFromRun(after),
+      //: Only when it really was walked in windows. One window is a single-ask run wearing a
+      //: list, and a provenance block over a single window says nothing the notes do not.
+      //: **Passed for one window too, though the block only renders for two or more.**
+      //: The sound guard needs to know how a window was made before it will print that
+      //: window's music claim, and a single-window seat answer from frames is exactly the
+      //: case it exists for. `renderAnalysisProvenance` still hides the block below two
+      //: windows, so this changes what the renderer *knows*, not what the reader sees.
+      ...(parts.length ? { analysisParts: parts } : {}),
       transcript,
       reportLanguage: await reportLanguageSetting(),
       notes: [
         { label: 'Chunks', value: String(after.chunkCount ?? 1) },
+        ...partsNote(parts.length, after.partsFree),
         {
           label: 'Analyzed minutes',
           value: String(after.usage?.analyzedMinutes ?? '—'),
         },
-        //: The run's own figure, not a fresh estimate. The estimate is only the fallback for a
-        //: run that recorded none, where it is still labelled an estimate.
+        //: **The run's own figure, not a fresh estimate.** This used to recompute
+        //: `estimateUsd` at render time, which told the reader "Estimated cost: $0.425" on the
+        //: first free multi-window run — the paid-equivalent of work that never happened. The
+        //: estimate survives only as the fallback for runs written before `usage` carried one,
+        //: where it is still labelled an estimate.
         ...costNote(after.usage, estimateUsd(after.engine, video.durationSeconds)),
         ...(eyes
           ? [

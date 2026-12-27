@@ -1,8 +1,19 @@
 """The between-window ledger for agentic eyes.
 
-A check made once at the start cannot see what the windows have since billed, and usage written
-at the end is lost when a run fails halfway. So this asks again before every window, and writes
-each window's usage as it lands.
+Two things were wrong with how a multi-window paid run reached the monthly cap:
+
+1. **The cap was checked once, before the first window**, on an estimate for the whole video.
+   An agentic window is not bounded by its estimate -- bloomwinnow checks `capUsd` once,
+   against its own estimate, and stops nothing partway; two real asks billed 1.12x and 2.75x
+   the flat $0.35 -- so a run admitted with room could spend straight through the cap.
+2. **Usage was written once, after the last window.** A run that failed on window 5 of 9 had
+   billed four windows that appeared on no document, and a run in flight was invisible to
+   every other reader of the month's total.
+
+This asks again before every window, and writes each window's usage as it lands. The only
+other multi-window paid path, the windowed analysis, asks `["web","cli"]` with
+`processing: "static"`, so it cannot pay and does not need this; Arm A (Functions) increments
+tokens per chunk already.
 """
 
 from __future__ import annotations
@@ -31,7 +42,8 @@ class EyesLedger:
         self.engine = engine
         #: Set only when the run actually STOPPED. `None` is "never stopped", not "unknown".
         self.stopped: Verdict | None = None
-        #: `on_partial` promotes it when a run really does stop.
+        #: The latest refusal of the paid leg, which is not a stop: a window a seat can answer
+        #: is still asked of the seat. `on_partial` promotes it when a run really does stop.
         self.refused: Verdict | None = None
 
         self.windows_done = 0
@@ -51,7 +63,7 @@ class EyesLedger:
         self.refused = verdict
         return verdict.reason or "the monthly cap leaves no room for the next window"
 
-    def after_window(self, used: eyes_module.Usage) -> None:
+    def after_window(self, total: eyes_module.Usage, paid: eyes_module.Usage) -> None:
         """Write one window, now.
 
         `update` and not `set(merge=True)`, for the reason the old end-of-run write gave: a
@@ -64,11 +76,13 @@ class EyesLedger:
         self.windows_done += 1
         self.run_ref.update(
             {
-                "usage.inputTokens": firestore.Increment(used.input_tokens),
-                "usage.outputTokens": firestore.Increment(used.output_tokens),
-                "usage.estimatedCostUsd": firestore.Increment(round(used.cost_usd, 6)),
-                "usage.paidEquivalentUsd": firestore.Increment(round(used.cost_usd, 6)),
-                "usage.eyesCostUsd": firestore.Increment(round(used.cost_usd, 6)),
+                "usage.inputTokens": firestore.Increment(total.input_tokens),
+                "usage.outputTokens": firestore.Increment(total.output_tokens),
+                #: The paid half only: a window a seat answered for nothing charges the cap
+                #: nothing. Written as zero rather than skipped, so the field exists.
+                "usage.estimatedCostUsd": firestore.Increment(round(paid.cost_usd, 6)),
+                "usage.paidEquivalentUsd": firestore.Increment(round(total.cost_usd, 6)),
+                "usage.eyesCostUsd": firestore.Increment(round(paid.cost_usd, 6)),
             }
         )
 

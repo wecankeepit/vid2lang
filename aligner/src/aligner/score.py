@@ -1,5 +1,9 @@
 """Turning an alignment score into the acceptance test §6 of the transcription proposal lacks.
 
+The question is not "are these times right" but **"did the seat transcribe this audio, or write
+something plausible about it"**. A paraphrase aligns badly, because the words are not the words
+that were said, and that is a measurement rather than a judgement.
+
 Two statistics, and the second is the one that matters. A mean hides the failure mode: a
 paraphrase is usually mostly right with a few invented clauses, so its mean stays respectable
 while a handful of words sit at the floor. The fraction below a floor is what catches it.
@@ -15,6 +19,15 @@ from dataclasses import dataclass
 #: tuning it against a held-out set is the benchmark project the owner ruled out.
 MAX_BELOW_FLOOR = 0.15
 
+#: Per-script floors, because romanization costs some scripts accuracy for reasons that have
+#: nothing to do with whether the seat was honest.
+#:
+#: Arabic romanization drops short vowels and Chinese aligns romanized syllables rather than
+#: characters, so both score lower than Latin on a true transcript. **One global floor would
+#: refuse Arabic and Chinese for being Arabic and Chinese** — the check would look strict and
+#: would in fact be measuring script. Unknown scripts fall back to the most forgiving floor
+#: rather than the strictest: a wrong refusal costs a seat turn and a retry, a wrong acceptance
+#: costs a caption nobody checked.
 SCRIPT_FLOORS: dict[str, float] = {
     "Latn": -2.0,
     "Cyrl": -2.0,

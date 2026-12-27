@@ -23,6 +23,7 @@ export {
 } from './callable/openrouterConnection.js';
 export { rerunEngine } from './callable/rerunEngine.js';
 export { queueFilePath } from './callable/queueFilePath.js';
+export { webReaskStatus, startWebReask } from './callable/webReask.js';
 export { runGeminiArm } from './callable/runGeminiArm.js';
 export { deleteReports } from './callable/deleteReports.js';
 export { api } from './api/index.js';

@@ -191,10 +191,10 @@ def test_stored_thumbnail_is_scoped_to_this_video():
     assert pdf.report_thumbnail(report, Store()) is None
 
 
-def test_an_audio_transcript_reads_as_what_it_is_in_the_header_never_the_raw_source_name():
+def test_a_seat_transcript_reads_as_what_it_is_in_the_header_never_the_raw_source_name():
     # Mirrors transcriptSourceLabel in packages/shared; a raw enum in a PDF header is how a
     # new source shows up unlabelled.
-    markdown = "---\ntitle: T\ntranscript_source: audio_transcript\n---\n\nBody text.\n"
+    markdown = "---\ntitle: T\ntranscript_source: bloomwinnow_audio\n---\n\nBody text.\n"
     html = pdf.markdown_to_html(markdown)
-    assert "transcript: transcribed from the audio" in html
-    assert "transcript: audio_transcript" not in html
+    assert "transcript: Subscription transcription" in html
+    assert "transcript: bloomwinnow_audio" not in html

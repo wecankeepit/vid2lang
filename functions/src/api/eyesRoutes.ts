@@ -188,7 +188,7 @@ async function workersSeen(): Promise<(Date | null)[]> {
 }
 
 /**
- * What a paid retry would cost and whether the month has room: on `inference_unavailable` only.
+ * What a paid retry would cost and whether the month has room: on `seats_unavailable` only.
  *
  * Computed on read, from the live month, so a caller who waits and asks again sees the
  * budget as it is. Null when the budget cannot be read: failing closed is right for a guard,
@@ -265,7 +265,7 @@ async function transcriptTextFor(videoId: string): Promise<string | null> {
 export async function renderEyes(doc: EyesRequestDoc<Timestamp>): Promise<EyesObject> {
   const worker = workerLiveness(await workersSeen());
   const paidOption =
-    doc.status === 'failed' && doc.failure?.reason === 'inference_unavailable'
+    doc.status === 'failed' && doc.failure?.reason === 'seats_unavailable'
       ? await paidOptionFor(doc)
       : null;
   const transcriptText =

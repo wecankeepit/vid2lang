@@ -207,6 +207,53 @@ export function normalizeEyesShots(
 }
 
 /**
+ * What one eyes window's description was made from.
+ *
+ * Tolerant on read for the same reason as `StoredEyesResult`: these are written by a worker
+ * that has gained fields three times this month, and a reader that rejected an older shape
+ * would make every stored run unreadable at once.
+ *
+ * **Every field is optional, and absent never means false.** A window written before a field
+ * existed did not record it, which is not the same as recording that it was not so — the
+ * renderer says nothing it cannot support rather than filling a gap with a default.
+ */
+export const StoredEyesWindow = z.object({
+  /**
+   * The seat as the gateway reported it. Only `searched` is read today — whether the seat ran
+   * a web search while answering, which the provenance line names because a searched answer
+   * may carry material that was never in the video.
+   */
+  seat: z
+    .object({ searched: z.boolean().nullish(), surface: z.string().nullish() })
+    .passthrough()
+    .nullish(),
+  start: z.number(),
+  end: z.number(),
+  /** The way that answered: `file` (the real video) or `frames` (stills). */
+  way: z.string().nullish(),
+  /** What the seat reported seeing. Absent means the job said nothing — not "video". */
+  saw: z.string().nullish(),
+  /** Stills a second, on the frames way. */
+  fps: z.number().nullish(),
+  /**
+   * How many transcript lines this window was given. **Three answers:** `null` is none sent at
+   * all (the paid route), `0` is an empty one sent (no speech, or no transcript yet), and the
+   * field absent is not recorded. `null` and absent both render no clause; only `0` says "no
+   * words for this stretch".
+   */
+  transcriptLines: z.number().nullish(),
+  /** The model the seat itself reported, never the one the ask named. */
+  model: z.string().nullish(),
+  /** The surface the seat ran on, e.g. `antigravity`, `claude-code`. */
+  modelSurface: z.string().nullish(),
+  /** Which channel answered — `web` or `cli` for a seat, `api` for the paid call. */
+  answeredBy: z.string().nullish(),
+  /** Whether this window cost nothing. */
+  answeredFree: z.boolean().nullish(),
+});
+export type StoredEyesWindow = z.infer<typeof StoredEyesWindow>;
+
+/**
  * Why the eyes transcript stops before the end of the video, as the worker records it.
  *
  * Written on the run (`eyesPartial`) when the monthly spending cap, or the inability to read the
@@ -233,3 +280,32 @@ export const StoredEyesPartial = z.object({
   wouldAddUsd: z.number().nullish(),
 });
 export type StoredEyesPartial = z.infer<typeof StoredEyesPartial>;
+
+/**
+ * One window of a seat-chunked analysis, as stored on the run.
+ *
+ * Tolerant on every field: these are read back from documents written by earlier versions of
+ * the worker, and a report that refuses to render because a window predates a field is a
+ * worse outcome than a report that says less about that window.
+ */
+export const StoredAnalysisPart = z.object({
+  /**
+   * The seat as the gateway reported it. Only `searched` is read today — whether the seat ran
+   * a web search while answering, which the provenance line names because a searched answer
+   * may carry material that was never in the video.
+   */
+  seat: z
+    .object({ searched: z.boolean().nullish(), surface: z.string().nullish() })
+    .passthrough()
+    .nullish(),
+  startSeconds: z.number().nullish(),
+  endSeconds: z.number().nullish(),
+  way: z.string().nullish(),
+  fps: z.number().nullish(),
+  model: z.string().nullish(),
+  modelSurface: z.string().nullish(),
+  answeredBy: z.string().nullish(),
+  answeredFree: z.boolean().nullish(),
+  whyPaid: z.string().nullish(),
+});
+export type StoredAnalysisPart = z.infer<typeof StoredAnalysisPart>;

@@ -14,7 +14,7 @@
         "whisper_tiny",
         "gemini_nonverbatim",
         "none_no_speech",
-        "audio_transcript"
+        "bloomwinnow_audio"
       ]
     },
     "language": {
@@ -414,7 +414,19 @@
                       "null"
                     ]
                   },
+                  "seat": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "mode": {
                     "type": [
                       "string",
                       "null"
@@ -455,6 +467,33 @@
                   },
                   "wallSeconds": {
                     "type": "number"
+                  },
+                  "passedOver": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "channel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "why": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
                   },
                   "paidLeg": {
                     "type": [

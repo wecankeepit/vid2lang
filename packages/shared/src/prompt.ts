@@ -177,6 +177,9 @@ Return only the JSON object the schema describes, with no prose and no code fenc
  * judgement goes into is a `Judged` and **"I cannot tell" is a full answer**. A reader who is
  * handed a plausible sentence for a mover whose feet were out of frame cannot tell it from a
  * seen one.
+ *
+ * Sound has its own prompt below and is asked only of a route measured to hear. It is not a
+ * paragraph in this one, because this one must stay true for a seat that was given stills.
  */
 export const EYES_V1_SYSTEM_INSTRUCTION = `You are producing a record of what a video shows, for a reader who will never see it and cannot hear it. The reader builds a timeline from your words: they place each thing that moves, in each shot, from your description alone.
 
@@ -221,7 +224,15 @@ Describe only what is visible. If a person is speaking you may say so in speakin
 
 Return only the JSON object the schema describes, with no prose and no code fences.`;
 
-/** Appended when the window was given a transcript with **no lines in it**. */
+/**
+ * Appended when the window was given a transcript with **no lines in it**.
+ *
+ * The worker knows, per window, how many of vid2lang's own transcript lines it sent
+ * (`transcriptLines`): none sent, an empty one sent, or some. An empty transcript means "none
+ * was made, or there is no speech", and the seat is not told which. **Never "this video is
+ * silent"**: a seat that can hear would then be primed against what it hears, and a seat that
+ * cannot would be handed a false fact.
+ */
 export const EYES_V1_NO_TRANSCRIPT = `No transcript is available for this video. Say nothing about whether it has speech.`;
 
 /**
@@ -259,7 +270,15 @@ export const EYES_V1_KNOWN_MOVERS = `Earlier parts of this same video already de
 
 When you see one of them again, use its id in shots and events and do not list it in movers. A mover that is not one of these gets a new id, numbered from m{next_id}, and is listed in movers. If you are not sure that a mover is one of these, treat it as new.`;
 
-/** Sound, asked on its own and only of a route measured to hear the file (`hearing.ts`). */
+/**
+ * Sound, asked on its own and only of a route measured to hear the file (`hearing.ts`).
+ *
+ * The three prohibitions are the measured limits of what the one credited seat did well: it
+ * named the kind, order and pitch of sounds, and said nothing of faint background noise on a
+ * clip that had some. So counts of short repeated sounds and the absence of faint noise are
+ * claims the table does not support, and the prompt refuses them rather than trusting a
+ * guard downstream to repair them.
+ */
 export const EYES_V1_SOUND_USER_TEMPLATE = `Listen to seconds {start} to {end} of this video and describe its sound, nothing else. Every time you give is in seconds measured from the start of that span, not from the start of the video.
 
 - events: sounds that are not speech, in the order they happen, each with a start, an end (null for a point in time), a kind ("effect", "instrument", "voice_nonspeech" for laughter or a cry, or "other"), and words saying what the sound is. time_basis is "clock" when you read the time from the video's own timeline and "order_only" when you are sure of the order but not the time.

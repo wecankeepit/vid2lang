@@ -189,19 +189,6 @@ export const onUserSignedIn = beforeUserSignedIn(OPTIONS, async (event) => {
     { merge: true },
   );
 
-  /**
-   * The reason, not the list.
-   *
-   * This line used to log `ALLOWLIST_EMAILS.value()` — the whole allowlist, on every
-   * reconciliation, from a line whose subject is one account. With one address that was the
-   * owner logging his own; with four it is three other people's addresses sitting in Cloud
-   * Logging for the log's retention rather than the question's.
-   *
-   * What the list was actually for was answering "why was this person not let in", and after
-   * the grant-only change the source answers that better than the list ever could: there are
-   * now two ways in and the list only ever described one of them. `size` is here so you can
-   * tell a deployed parameter you did not expect from one that simply does not match.
-   */
   logger.info('allowlist flag granted at sign-in', {
     uid: user.uid,
     was: existing?.allowlisted ?? null,

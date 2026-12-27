@@ -76,16 +76,6 @@ export interface ApiKeySummary {
   scopes: readonly ApiScope[] | null;
 }
 
-/**
- * What a key may do, named by the thing rather than by the route.
- *
- * Routes change; what a caller was trusted with does not. `captions:read` stays meaningful
- * if the caption route moves or gains a sibling, where `GET /videos/{id}/captions` would
- * have to be edited in two places and would quietly widen when the sibling shipped.
- *
- * Read and write are separate for captions because V-tour needs exactly one of them to be
- * narrow: it submits caption work and reads it back, and that is all it has ever done.
- */
 export const API_SCOPES = [
   'jobs:write',
   'reports:read',
@@ -112,14 +102,6 @@ export function isApiScope(value: unknown): value is ApiScope {
   return typeof value === 'string' && (API_SCOPES as readonly string[]).includes(value);
 }
 
-/**
- * Whether a caller holding `held` may use something requiring `needed`.
- *
- * `null` is the unscoped legacy key and may do anything. Everything else must name the scope:
- * there is no implicit widening, and in particular no "a write scope implies the matching
- * read" — that reads as common sense and would have given V-tour's submit-only key the
- * ability to read every caption on the service.
- */
 export function allowsScope(held: readonly ApiScope[] | null, needed: ApiScope): boolean {
   if (held === null) return true;
   return held.includes(needed);

@@ -2,7 +2,7 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { logger } from 'firebase-functions';
 import { COLLECTIONS, type RunDoc } from '@vid2lang/shared';
 import { REGION } from '../lib/options.js';
-import { GEMINI_API_KEY } from '../lib/secrets.js';
+import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { runGeminiFor } from '../lib/runArm.js';
 
 /**
@@ -33,7 +33,7 @@ export const onRunCreated = onDocumentCreated(
   {
     document: `${COLLECTIONS.videos}/{videoId}/${COLLECTIONS.runs}/{runId}`,
     region: REGION,
-    secrets: [GEMINI_API_KEY],
+    secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY],
     maxInstances: MAX_CONCURRENT_RUNS,
     concurrency: 1,
     /**

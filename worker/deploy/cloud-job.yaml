@@ -1,10 +1,3 @@
-# Cloud Run job for the cloud runner (multi-user stage 4). The manager applies this; I do not
-# deploy, and nothing here has been applied. See docs/MULTI-USER.md §3.4.
-#
-# A JOB, not a service: no HTTP surface, so nothing for an anonymous caller to reach, and it costs
-# nothing while idle. One execution claims the tasks aimed at `cloud` and exits when none are
-# left (`run --once`). Something has to START an execution when a cloud task is written:
-# Functions (stage 5) calling `run.jobs.run` is the shape, and that is not built.
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:
@@ -47,7 +40,7 @@ spec:
                 - name: VID2LANG_CONCURRENCY
                   value: "1"
                 # NOT here, on purpose, and asserted by tests/test_cloud_worker.py: any AI key
-                # (GEMINI_API_KEY, TWELVELABS_API_KEY), any service-account key
+                # (GEMINI_API_KEY, BLOOMWINNOW_KEY, TWELVELABS_API_KEY), any service-account key
                 # file, VID2LANG_MACHINE_ID.
 
 # --- bindings to create, applied separately --------------------------------------------------

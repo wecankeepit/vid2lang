@@ -73,7 +73,9 @@ def test_a_repeated_token_in_a_longer_transcript_keeps_its_two_spans() -> None:
 
 
 def test_a_transcript_too_long_for_the_audio_is_refused() -> None:
-    """Truncating silently would turn that evidence into plausible times, which is worse than an
+    """A seat that returned far more words than the part can hold is itself evidence.
+
+    Truncating silently would turn that evidence into plausible times, which is worse than an
     error: nobody checks times that look fine.
     """
     with pytest.raises(ValueError, match="cannot fit"):

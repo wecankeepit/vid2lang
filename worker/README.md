@@ -2,7 +2,7 @@
 
 The local daemon. A browser cannot run yt-dlp or write to disk, and YouTube blocks media
 and caption downloads from datacenter IPs, so everything heavy happens on your own machine:
-caption and audio downloads, audio transcription (asked of a model on OpenRouter), Twelve Labs analysis (Arm B), rendering,
+caption and audio downloads, audio transcription (asked of bloomwinnow), Twelve Labs analysis (Arm B), rendering,
 and the local mirror of the report corpus.
 
 The web app never talks to this process directly. Firestore is both the queue and the status
@@ -78,6 +78,7 @@ VID2LANG_PROJECT_ID=your-project-id
 # Arm B
 TWELVELABS_API_KEY=                    # required for twelvelabs_analyze tasks
 GEMINI_API_KEY=                        # required for gemini_file_analyze (Arm A-prime)
+BLOOMWINNOW_KEY=                       # optional; the README at the top of the repo says what it does
 
 # Optional caption search adapter, currently blocked by Filmot's Cloudflare protection.
 # Read by scripts/test_parsebot.sh, not by the worker.
@@ -104,8 +105,8 @@ in the wrong place as the only symptom. Resolution order for a key is
 
 ## A risk worth knowing about
 
-**No model runs on this machine.** Transcription is asked of a model on OpenRouter
-(`audio_transcript.py`), under the user's own monthly cap; there is no local
+**No model runs on this machine.** Transcription is asked of a subscription seat through
+bloomwinnow (`audio_transcript.py`), with a capped paid call last; there is no local
 transcriber and no fallback to one. A test fails if any worker module imports a local
 inference library (faster-whisper, ctranslate2, torch, onnxruntime, silero).
 
@@ -244,7 +245,7 @@ task back to `pending`, which is how a crashed worker's work gets picked up.
 
 | Type | Does | Status |
 |---|---|---|
-| `transcript` | Captions via yt-dlp (manual → auto), the audio route (OpenRouter) when there are none | done |
+| `transcript` | Captions via yt-dlp (manual → auto), the audio route (bloomwinnow) when there are none | done |
 | `twelvelabs_analyze` | Download, chunk, upload, Pegasus, publish the analysis | done |
 | `filmot_corpus` | Pull a channel's captions into the local search index | not built |
 

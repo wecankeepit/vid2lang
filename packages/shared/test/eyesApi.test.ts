@@ -34,9 +34,9 @@ test('facing is camera-relative only in v1', () => {
 });
 
 test('a time never claims better than one second', () => {
-  assert.ok(EyesTime.safeParse({ basis: 'model_read_clock', precisionSeconds: 1 }).success);
+  assert.ok(EyesTime.safeParse({ basis: 'seat_read_clock', precisionSeconds: 1 }).success);
   assert.ok(EyesTime.safeParse({ basis: 'order_only', precisionSeconds: null }).success);
-  assert.ok(!EyesTime.safeParse({ basis: 'model_read_clock', precisionSeconds: 0.1 }).success);
+  assert.ok(!EyesTime.safeParse({ basis: 'seat_read_clock', precisionSeconds: 0.1 }).success);
   assert.ok(!EyesTime.safeParse({ basis: 'made_up', precisionSeconds: 1 }).success);
 });
 
@@ -47,8 +47,9 @@ test('an unknown failure reason is not a known one, so it reads as retryable inv
   // Prohibited and recitation are two reasons and neither is retryable.
   assert.equal(EYES_FAILURE_RETRYABLE.blocked_prohibited, false);
   assert.equal(EYES_FAILURE_RETRYABLE.blocked_recitation, false);
+  assert.equal(EYES_FAILURE_RETRYABLE.over_cap_stopped, false);
   assert.equal(EYES_FAILURE_RETRYABLE.invalid_output, true);
-  assert.equal(EYES_FAILURE_REASONS.length, 10);
+  assert.equal(EYES_FAILURE_REASONS.length, 11);
   assert.equal(EYES_FAILURE_RETRYABLE.range_beyond_video, false);
 });
 

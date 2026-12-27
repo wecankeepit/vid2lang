@@ -1,4 +1,9 @@
-"""What eyes requests spend is part of the Gemini month: one pool, one cap (the owner, 2026-12-16)."""
+"""an API caller's eyes spend is part of the Gemini month: one pool, one cap .
+
+The case: $20 of runs plus $4 of `eyesSpend` refuses a $2.85 window against $25,
+while a seat still answers it. Either figure alone leaves room ($22.85 and $26.85 -> the sum
+is what refuses), so the test fails if eyesSpend is left out of the month.
+"""
 
 from __future__ import annotations
 

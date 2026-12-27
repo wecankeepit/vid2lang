@@ -120,7 +120,7 @@ def eyes_spent_this_month_usd(
     """Paid dollars the month's eyes requests have billed: the sum of `eyesSpend.paidUsd`.
 
     **Part of the Gemini month**: it is the same AI Studio balance, and the cap is one pool
-    that eyes requests share. `exclude_doc_id` is the caller's own attempt, for
+    that the API shares . `exclude_doc_id` is the caller's own attempt, for
     the reason `exclude_run_id` exists.
     """
     query = db.collection(EYES_SPEND).where(
@@ -152,7 +152,7 @@ def spent_this_month_usd(
     eyes request's own `eyesSpend` document.
 
     For the Gemini engine the month also includes what eyes requests billed (`eyesSpend`):
-    left out, eyes spend would be invisible to a cap that is meant to be one pool.
+    left out, an API caller's spend would be invisible to a cap that is meant to be one pool.
     """
     # `in`, not `==` — see KINDS_BILLING_TO. The existing runs COLLECTION_GROUP index on
     # (engine, startedAt) serves this: Firestore runs `in` as a disjunction of equality
@@ -268,7 +268,7 @@ def _not_this_pots(next_window_cap_usd: float) -> Verdict:
     """The verdict for a request a user's own means pay for: the owner's month has no say.
 
     Nothing is read, so nothing can fail. That user's own cap, which the backend enforces
-    before each ask (`spend_ledger.py`), is the gate (manager, 2026-12-19).
+    before each ask (`spend_ledger.py`), is the gate.
     """
     return Verdict(
         allowed=True,
@@ -288,6 +288,13 @@ def window_verdict(
     now: datetime | None = None,
 ) -> Verdict:
     """May this run issue its next window?
+
+    **The check `verdict` cannot make.** `verdict` runs once, before a run's first window, on
+    an estimate for the whole video. But an agentic window is not bounded by its estimate --
+    bloomwinnow checks `capUsd` once, against *its* estimate, before the call and stops nothing
+    partway, and two real asks billed 1.12x and 2.75x the flat figure -- so a run admitted with
+    room can spend through a cap that nothing re-reads. This is asked again before every
+    window.
 
     Three terms, all read fresh:
 
@@ -359,6 +366,11 @@ def eyes_window_verdict(
       back once -- so the month is not counted twice and the attempt's own windows are counted;
     * the next window's **cap**, not its estimate (the larger, the safe direction for a figure
       that has been shown to run over).
+
+    Fails closed like every other verdict: a spend that cannot be read is not evidence of room.
+    A request billed to a user (`billed_to_uid`) is not asked about this pot at all.
+    A closed verdict does not fail the request -- the caller falls to a seat, and only a seat
+    that declines ends it (`spend_held`).
     """
     if billed_to_uid:
         return _not_this_pots(next_window_cap_usd)

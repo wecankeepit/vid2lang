@@ -56,7 +56,17 @@ export interface CreateJobRequest {
   searchQuery?: string;
   videoIds: string[];
   engines?: ReportKind[];
-  /** Whether a free job should transcribe the audio rather than take the captions. */
+  /**
+   * Whether a free job should transcribe the audio rather than take the captions. The name is
+   * historical: it once selected a local Whisper model, and now means "transcribe the audio",
+   * which a subscription seat does part by part (a capped paid Gemini Flash-Lite call only as
+   * a last resort).
+   *
+   * Off by default and deliberately so: captions for a few hundred videos are minutes and
+   * transcribing the same set is hours of seat time. It is ignored when anything paid was
+   * requested, because a paid analysis deserves the better transcript whatever was asked for
+   * alongside it.
+   */
   whisper?: boolean;
   /** Files already uploaded to the caller's own prefix in the bucket. */
   uploads?: UploadItem[];
@@ -292,7 +302,6 @@ export async function createJobForCaller(
       );
     }
 
-    // Whose tasks these are and where they run; empty for the owner, so his stay as they were.
     const placement = await placementFor(uid);
     const batchCap = await batchCapFor(uid, engines);
     if (toProcess.length > batchCap) {
@@ -542,7 +551,15 @@ export async function createJobForCaller(
         taskCount += 1;
       }
 
-      /** The transcript floor is engine-independent and always needed, whichever arms ran. */
+      /**
+       * The transcript floor is engine-independent and always needed, whichever arms ran.
+       *
+       * `captionsOnly` carries the one choice a free job makes about it. Transcribing the
+       * audio of a channel of a few hundred videos is hours of seat time against minutes for
+       * captions, so it is opt-in — and only for a job that is *entirely* free, because a
+       * paid analysis deserves the better transcript regardless of what was asked for
+       * alongside it.
+       */
       const captionsOnly =
         !whisperRequested && missingEngines(video.videoId).every((kind) => kind === 'free');
       const transcriptTaskRef = db.collection(COLLECTIONS.tasks).doc();

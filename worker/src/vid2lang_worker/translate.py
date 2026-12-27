@@ -24,10 +24,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from .bloomwinnow import ceiling_words, request_id
 from .gemini_file import MODEL, _pricing, classify
 from .log import get
 from .render import load_prompts
-from .router import MODALITY_TEXT, OUT_JSON, Ask, Need, Router, Spend, request_id
+from .router import MODALITY_TEXT, OUT_JSON, ROUTE_BLOOMWINNOW, Ask, Need, Spend, as_router
 
 log = get("translate")
 
@@ -48,15 +49,25 @@ MAX_CHARACTERS = 300_000
 #: packages/shared/src/language.ts.
 DEFAULT_TARGET_LANGUAGE = "en"
 
-GATEWAY_LABEL = "openrouter"
+#: What goes in a translation's ``model`` when bloomwinnow answered.
+#:
+#: Qualified rather than bare, because a seat label is not a model id and can read exactly
+#: like one: bloomwinnow's own check ask came back seated on Antigravity labelled
+#: "Gemini 4 Neon". Recorded unqualified, that is indistinguishable in Firestore from a real
+#: Gemini run — the same words, against work Google was never paid for. The prefix is the
+#: whole point; the seat after it is whatever the gateway reported.
+GATEWAY_LABEL = "bloomwinnow"
 
 
-def gateway_model_label(model: str | None) -> str:
-    model = (model or "").strip()
-    return f"{GATEWAY_LABEL}:{model}" if model else GATEWAY_LABEL
+def gateway_model_label(seat: str | None) -> str:
+    """``bloomwinnow:<seat>``, or ``bloomwinnow`` when no seat was reported."""
+    seat = (seat or "").strip()
+    return f"{GATEWAY_LABEL}:{seat}" if seat else GATEWAY_LABEL
 
 
-#: How long one chunk may take.
+#: How long one chunk may take on the gateway. bloomwinnow's CLI programs answer in minutes,
+#: not seconds, and the worker is a daemon with no platform timeout to respect — so this is
+#: generous where a Cloud Function could not be. PLAN Phase 16 asks for about ten minutes.
 GATEWAY_CHUNK_DEADLINE_SECONDS = 600
 
 #: A fenced block around JSON, which a program-written answer may carry and Gemini's
@@ -136,10 +147,10 @@ def needs_translation(source: str | None, target: str = DEFAULT_TARGET_LANGUAGE)
 
 @dataclass
 class TranslationHeld(RuntimeError):
-    """The gateway held or refused the ask, usually because the month's cap is reached.
+    """The gateway held or refused the ask: the owner's plans are out for now.
 
     Distinct from a failed chunk because the right answer is different. A chunk that fails
-    on its own leaves a gap the note admits to; a cap that is reached will hold every remaining
+    on its own leaves a gap the note admits to; plans being out will hold every remaining
     chunk too, so a transcript assembled anyway would be mostly gaps.
     """
 
@@ -159,11 +170,15 @@ class Translation:
     input_tokens: int = 0
     output_tokens: int = 0
     generated_at: str = ""
-    #: True when the gateway held the work rather than refusing it, so the
-    #: transcript is published without a translation rather than with a partial one.
+    #: True when the gateway held the work rather than refusing it: the owner's plans are
+    #: out, so the task should be tried again rather than written as a partial translation.
     deferred: bool = False
-    gateway_cost_usd: float = 0.0
-    ledgered_usd: float = 0.0
+    #: What the gateway billed, when it billed anything (an OpenRouter ask: a subscription seat
+    #: bills nothing), and how much of that a user's own ledger already holds. **Deliberately not
+    #: annotated, so not dataclass fields**: the stage-1 goldens record this object field by
+    #: field, and a new field would change what they pin for every owner's translation.
+    gateway_cost_usd = 0.0
+    ledgered_usd = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -218,18 +233,27 @@ class Translator:
         api_key: str,
         model: str = MODEL,
         target: str = DEFAULT_TARGET_LANGUAGE,
-        gateway: Router | None = None,
+        gateway: Any = None,
     ) -> None:
         # Built on first use rather than here: with the gateway on there may be no Gemini
         # key at all, and constructing a client for a path that is never taken would make
         # the absence of a key an error instead of a non-event.
         self._api_key = api_key
         self._client: Any = None
-        #: `None` is "no gateway": Gemini direct.
-        self.gateway = gateway
+        #: A `Router`, or the backend's own client, which is wrapped: the ask goes through the
+        #: router either way. `None` is "no gateway": Gemini direct.
+        self.gateway = as_router(gateway, "text") if gateway is not None else None
+        #: A router with no bloomwinnow in it (the cloud worker, or a user who connected only
+        #: OpenRouter) has no seat to try first: its one ask is the paid one, which is the user's
+        #: own connection and capped by the user's own monthly cap. With seats the ask stays
+        #: seats-only, exactly as it was.
+        self._seatless = (
+            self.gateway is not None and self.gateway.backend_named(ROUTE_BLOOMWINNOW) is None
+        )
         self._gateway_cost = 0.0
         self._gateway_ledgered = 0.0
-        self._gateway_model: str | None = None
+        #: The seat the gateway last named, for the ``model`` the translation records.
+        self._gateway_seat: str | None = None
         self.model = model
         self.target = target
         self.target_name = language_name(target)
@@ -306,10 +330,17 @@ class Translator:
                 # Not a gap to admit to: every remaining chunk would be held the same way.
                 log.warning("translation held by the gateway: %s", held)
                 result.deferred = True
-                result.note = (
-                    f"The translation was not run: your OpenRouter connection did not take "
-                    f"it ({held}). Nothing was translated."
-                )
+                if self._seatless:
+                    result.note = (
+                        f"The translation was not run: your OpenRouter connection did not take "
+                        f"it ({held}). Nothing was translated."
+                    )
+                else:
+                    result.note = (
+                        "The translation was not run: the owner's inference capacity is out"
+                        + (f" until {held.until}" if held.until else "")
+                        + ". Nothing was translated, and this will be tried again."
+                    )
                 result.segments = []
                 return result
             except Exception:  # noqa: BLE001 - one bad chunk must not lose the rest
@@ -328,6 +359,7 @@ class Translator:
         if not result.segments and not result.note:
             result.note = "The translator returned nothing."
 
+        # Set again now a seat has reported: the label above was written before the first ask.
         result.model = self._model_label()
 
         # Charged per token, and the tokens are what the API reported rather than an estimate.
@@ -351,7 +383,7 @@ class Translator:
         """
         if self.gateway is None:
             return self.model
-        return gateway_model_label(self._gateway_model)
+        return gateway_model_label(self._gateway_seat)
 
     def _request(self, indices: list[int], texts: list[str]) -> list[dict[str, Any]]:
         if self.gateway is not None:
@@ -384,11 +416,17 @@ class Translator:
         return _accept(parsed.get("lines") or [], indices)
 
     def _request_via_gateway(self, indices: list[int], texts: list[str]) -> list[dict[str, Any]]:
-        """The gateway's schema check is looser than Gemini's — a subset of JSON Schema, no
+        """One chunk through bloomwinnow (§15.18), with one re-ask and no more.
+
+        The gateway's schema check is looser than Gemini's — a subset of JSON Schema, no
         retry — so the validation that matters is `_accept` below, exactly as before. One
         re-ask, because a chunk is 60 segments and losing it silently is what the note on a
         partial translation exists to prevent, but 63 chunks times unbounded retries would
-        multiply the bill for no gain.
+        multiply the key's daily run ceiling for no gain.
+
+        No usage is added to the token counters: a subscription ask carries no cost line, and
+        inventing one would contradict the report's own figures. The usage the program
+        reported is logged as reported.
         """
         prompt = (
             f"{system_prompt(self.target_name)}\n\n"
@@ -402,13 +440,21 @@ class Translator:
                 Ask(
                     prompt=prompt,
                     need=Need(modalities_in=(MODALITY_TEXT,), modality_out=OUT_JSON),
-                    spend=Spend(allow_paid=True),
+                    spend=Spend(allow_paid=self._seatless),
                     request_id=rid if attempt == 1 else f"{rid}:r{attempt}",
                     output_schema=SCHEMA,
                     urgency="batch",
                     deadline_s=GATEWAY_CHUNK_DEADLINE_SECONDS,
                 )
             )
+            if answer.ceiling_kind:
+                # Held work, not a failure: the runs come back at 00:00 UTC, so a batch that
+                # runs out of them spills into the next day rather than breaking.
+                log.info("translation over a run ceiling: %s", ceiling_words(answer))
+                raise TranslationHeld(
+                    f"over {ceiling_words(answer)}: {answer.ceiling_message}",
+                    until=answer.until,
+                )
             if answer.declined:
                 raise TranslationHeld(answer.reason or "held", until=answer.until)
             if not answer.finished:
@@ -430,7 +476,9 @@ class Translator:
             try:
                 parsed = json.loads(_FENCED.sub("", text))
                 lines = _accept(parsed.get("lines") or [], indices)
-                self._gateway_model = answer.model or self._gateway_model
+                # Only after the answer is accepted: a seat that produced nothing usable has
+                # not produced this translation.
+                self._gateway_seat = answer.model or self._gateway_seat
                 return lines
             except Exception as error:  # noqa: BLE001 - one re-ask, then the chunk is a gap
                 last = error

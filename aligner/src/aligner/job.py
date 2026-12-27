@@ -62,9 +62,6 @@ class PartResult:
     coverage_why: str | None = None
     decoded_words: int | None = None
     missing_words: int | None = None
-    #: The decode's own error rate is coverage's noise floor, so this travels beside the figure:
-    #: a reader can see how much of the difference is the model mishearing rather than the
-    #: transcript omitting. The manager asked for it and the first version only put it in prose.
     substituted_words: int | None = None
     longest_missing_run: int | None = None
     #: Where that run starts, in seconds into the part. What a report quotes: "about N words of

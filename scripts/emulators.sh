@@ -21,7 +21,13 @@ DIST="$ROOT/functions/dist"
 
 # Every secret declared in functions/src/lib/secrets.ts. Each one must appear in the override
 # file, even empty: a name the emulator cannot find locally sends it to Secret Manager.
-DECLARED=(FILMOT_RAPIDAPI_KEY GEMINI_API_KEY YOUTUBE_API_KEY)
+#
+# `BLOOMWINNOW_KEY` is carried in like the rest, which is safe only because the second gate is
+# a Firestore document: with a key present, `textAsksEnabled()` goes on to read
+# `config/bloomwinnow`, which no emulator run creates, so every local call still takes the
+# Gemini path. Turning the switch on against a live key is therefore a deliberate act and not
+# something a test can do by forgetting something.
+DECLARED=(BLOOMWINNOW_KEY FILMOT_RAPIDAPI_KEY GEMINI_API_KEY YOUTUBE_API_KEY)
 
 if [[ -f "$SECRETS" ]]; then
   set -a

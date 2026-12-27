@@ -51,7 +51,7 @@ from .spend_ledger import SpendLedger, check_budget
 log = get("router_openrouter")
 
 BASE_URL = "https://openrouter.ai/api/v1"
-ROUTE_PAID = "openrouter-api"
+ROUTE_PAID = "bloomwinnow-api"  # the same word every paid answer carries (bloomwinnow_video)
 GOOGLE_AI_STUDIO = "google-ai-studio"
 DEFAULT_OUTPUT_TOKENS = 8192
 HTTP_TIMEOUT_S = 600
@@ -106,19 +106,6 @@ class Model:
     time_coarse: bool = False
 
 
-#: `(level, shape) -> Model`. Rows come from stage 0's measurements (`docs/MULTI-USER.md`
-#: §3.3a, 2026-12-19, $0.0866) except the text rows, which are chosen **by price and not
-#: measured**. Prices are OpenRouter's listing read the same day, USD per token.
-#:
-#: **Video.** The link is billed like base64, at about 91 video tokens a second (measured), so the
-#: estimate uses that. `3.5-flash` placed 7/7 cuts in a Chaplin film within 1 s by YouTube link
-#: and 6/7 from a 30 s base64 window. `3.1-flash-lite` put a boundary every second whatever was
-#: on screen: descriptions only. There is no `best` row yet (`gemini-4-neon` is not measured), so
-#: an ask for `best` (eyes asks for it) is served by `standard`, the best row there is.
-#:
-#: **Transcript.** `whisper-1`: 4.8% word disagreement, segment starts a median 0.2 s off, every
-#: time a whole second, $0.006 a minute. **A Gemini model never goes in a transcript slot**: its
-#: audio times drifted up to 30 s early, and a test says so. No `fast` or `best` row yet.
 GEMINI_VIDEO_TOKENS_PER_S = 91.0
 MODEL_TABLE: dict[tuple[str, str], Model] = {
     (r.LEVEL_FAST, SHAPE_VIDEO): Model(
@@ -462,6 +449,7 @@ class OpenRouterBackend:
             backend_status="done",
             model=model.slug,
             route=ROUTE_PAID,
+            free=False,
             way="file" if ask.media else None,
             fps=None,
             raw_reply=None,
@@ -520,6 +508,7 @@ class OpenRouterBackend:
             backend_status="done",
             model=model.slug,
             route=ROUTE_PAID,
+            free=False,
             way="file",
         )
         return answer, body.get("id") if isinstance(body.get("id"), str) else None

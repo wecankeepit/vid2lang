@@ -122,7 +122,7 @@ class TestTheFailureIsTyped:
             return Path("a.mp3")
 
         def transcriber(*a: Any) -> Any:
-            raise RuntimeError("the ask failed")
+            raise RuntimeError("every seat failed")
 
         monkeypatch.setattr(tr, "download_audio", download)
         tr.for_video("vid", transcriber=transcriber)

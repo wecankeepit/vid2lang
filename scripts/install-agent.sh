@@ -1,17 +1,4 @@
 #!/bin/bash
-#
-# Install the vid2lang worker LaunchAgent so the queue is drained at login and
-# after a reboot.
-#
-# There is no port to look for, so the stacking check looks for a worker
-# process started from this repository instead. TWO WORKERS BOTH CLAIMING TASKS
-# IS THE ONE FAILURE MODE THAT COSTS MONEY — the claim is transactional so they
-# would not run the same task twice, but they would both pick up paid work at
-# twice the rate nobody is watching.
-#
-# It refuses rather than stacking, and it checks what the daemon needs before
-# installing rather than after: a worker that starts and then parks everything
-# is worse than one that will not install.
 set -euo pipefail
 
 LABEL="com.example.vid2lang-worker"

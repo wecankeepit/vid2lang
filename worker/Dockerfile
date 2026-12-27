@@ -1,24 +1,3 @@
-# The vid2lang worker as the CLOUD runner (docs/MULTI-USER.md §3.4): the same deterministic code
-# the Mac mini runs, packaged for Cloud Run, taking only tasks aimed at `cloud` and asking its
-# model only through the user's own OpenRouter connection.
-#
-# Build from the REPOSITORY ROOT, not from worker/ (the schema the worker validates against lives
-# in packages/shared):
-#
-#     docker build -f worker/Dockerfile -t vid2lang-worker-cloud .
-#
-# What is deliberately NOT here:
-#   * no model of any kind (the owner's rule: only deterministic logic runs here, and a model
-#     is asked over the user's own key) -- the image has ffmpeg and yt-dlp, and that is all;
-#   * no service-account key file: Cloud Run attaches the job's own service account and the
-#     worker uses it through application default credentials;
-#   * no secrets file, no GEMINI_API_KEY / TWELVELABS_API_KEY, and
-#     `--runner cloud` drops them even if a deploy sets one by mistake (config.load);
-#   * no VID2LANG_MACHINE_ID: a cloud instance is nobody's machine, and config.load refuses
-#     the two together.
-#
-# Extras (in the export): `firestore` (the queue, the bucket, the key envelope) and `transcript`
-# (yt-dlp). Not `gemini`, `twelvelabs`, `thumbnails` or `pdf`: no cloud task type uses them.
 FROM python:3.12-slim
 
 RUN apt-get update \
@@ -27,10 +6,6 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# Dependencies first, so a code change does not reinstall them, and **from the lock**: this file
-# is `uv export` of worker/uv.lock (the command is its first line), every line hashed, so the
-# image runs the same versions the Mac mini does instead of whatever PyPI has that day. Refresh
-# it with that command whenever uv.lock changes (a test fails when they disagree).
 COPY worker/requirements-cloud.txt /app/worker/
 RUN pip install --no-cache-dir --require-hashes -r /app/worker/requirements-cloud.txt
 

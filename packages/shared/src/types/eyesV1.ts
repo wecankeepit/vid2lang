@@ -12,6 +12,11 @@ import { z } from 'zod';
  * `*.eyes.json` was written with, and the report renderer reads it. `eyes.v1` is a separate
  * name in a separate file so nothing that reads a stored report can be broken by a change
  * here.
+ *
+ * What the schema cannot say, the prompt and the worker's validator say:
+ * `cannot_tell` ⇔ `text: null`, and an event inside its shot. Bloomwinnow checks an answer
+ * against only `type`, `properties`, `required`, `items` and `enum`, so nothing else here is
+ * enforced by the gateway and the worker's own check is the one that matters.
  */
 
 export const EYES_V1_CERTAINTY = ['clear', 'unsure', 'cannot_tell'] as const;
@@ -21,6 +26,13 @@ export type EyesV1Certainty = (typeof EYES_V1_CERTAINTY)[number];
  * The one shape for every judgement call. **`cannot_tell` always comes with no text, and only
  * then.** A model that cannot see a mover's feet must say so rather than be graded on a
  * plausible sentence.
+ *
+ * The model writes the **empty string** for "no text"; the worker stores `null`, which is what
+ * the contract says. `text` is a plain string here rather than a nullable one for two reasons
+ * that were measured, not guessed: a nullable becomes an `anyOf`, which adds two levels to a
+ * schema that bloomwinnow limits to 12 and which this one reached exactly, and the gateway's
+ * own checker ignores `anyOf` so it would have checked nothing. The worker enforces the
+ * pairing and repairs toward "no claim" when it is broken.
  */
 export const Judged = z.object({
   text: z.string().describe('One short phrase; the empty string when certainty is cannot_tell'),
@@ -93,7 +105,11 @@ export const EyesV1Mover = z.object({
 export type EyesV1Mover = z.infer<typeof EyesV1Mover>;
 
 /**
- * How a time was got, **as the model states it**. Those two are decided by how the window was made
+ * How a time was got, **as the model states it**. The worker turns this into the contract's
+ * `time.basis` and does not trust the model's account of its own method for the two clock
+ * cases: a seat reading the file said `frame_count` for every one of 29 timed claims on the
+ * first real answer (2026-12-18), so the stated difference between reading a clock and
+ * counting frames carried no information. Those two are decided by how the window was made
  * (`way`); only the three that name something checkable are kept from the model.
  */
 export const EYES_V1_TIME_BASES = ['clock', 'shot_boundary', 'transcript_line', 'order_only'] as const;

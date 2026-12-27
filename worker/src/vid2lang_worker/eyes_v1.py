@@ -165,13 +165,21 @@ def time_block(
 ) -> dict[str, Any]:
     """The contract's `time`, from the basis the model stated and how the window was made.
 
+    The model says `clock` for any time it read or counted, and **how it got there is decided
+    here, from how the window was made**, which only the worker knows: a window the seat
+    answered from stills is a frame index whatever the seat believed it read, and one it
+    answered from the file is a clock read. The seat's own account of its method is not used
+    (it said "frame_count" for every timed claim on a file it was watching). `frame_count` is
+    still accepted from a model that writes it, as the same claim. An unknown or missing basis
+    is `order_only`: an event with no stated way its time was got is claimed by order alone.
+
     `precisionSeconds` is `null` whenever the clip offset was not exact (every time in that
     window moved by an unknown amount) and for `order_only`; a still-derived time is held to a
     second only at one frame a second or more.
     """
     stated = str(basis or "").strip().lower()
     if stated in ("clock", "frame_count"):
-        derived = "frame_index" if way == "frames" else "model_read_clock"
+        derived = "frame_index" if way == "frames" else "seat_read_clock"
     elif stated in ("shot_boundary", "transcript_line", "order_only"):
         derived = stated
     else:
@@ -242,6 +250,15 @@ def parse_range_answer(
     window: int = 0,
 ) -> RangeAnswer:
     """The model's `eyes.v1` answer for the span `[start, end]`, validated and made absolute.
+
+    `clip_start` is the absolute second **the answer's relative 0 means**, and the caller says
+    it: for a clip the worker cut itself and described from its own start, that is where the
+    clip really began (`clip.startSeconds`). It is **not** derived here as the earlier of the
+    clip's start and `start`, as `eyes._shots_from` does for a report: two seat answers on
+    2026-12-18 (a 2-22 s window of a clip the gateway began at 0, then Chaplin 70-100 s on a
+    clip that began at 68.68) timed everything from the **asked** start, so the earlier-of rule
+    put each answer a keyframe early. With none, the asked `start` is zero. `offset_exact`
+    False means the figure was not measured and every `precisionSeconds` is null.
 
     `known_movers` are the ids earlier sub-windows of the same request already described: shots
     and events may refer to them, and a mover listed again under one of those ids is not a new

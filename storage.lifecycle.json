@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "Bucket lifecycle for your-project-id.firebasestorage.app. Applied by the manager, not by a",
+    "Bucket lifecycle for your-project-id.firebasestorage.app. Applied by hand, not by a",
     "deploy: `gsutil lifecycle set storage.lifecycle.json gs://your-project-id.firebasestorage.app`",
     "(check the current one first with `gsutil lifecycle get`, because this file REPLACES the",
     "whole configuration rather than adding to it).",

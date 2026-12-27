@@ -2,7 +2,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
 import { COLLECTIONS, type RunDoc } from '@vid2lang/shared';
 import { REGION } from '../lib/options.js';
-import { GEMINI_API_KEY } from '../lib/secrets.js';
+import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
 import { runGeminiFor } from '../lib/runArm.js';
 import { MAX_CONCURRENT_RUNS } from './onRunCreated.js';
@@ -25,7 +25,7 @@ export const retryDeferredRuns = onSchedule(
   {
     schedule: 'every 15 minutes',
     region: REGION,
-    secrets: [GEMINI_API_KEY],
+    secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY],
     maxInstances: 1,
     timeoutSeconds: 540,
     memory: '1GiB',
