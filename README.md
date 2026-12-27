@@ -51,13 +51,13 @@ You choose what does the work. All of it is your own.
 - **[bloomwinnow](https://github.com/wecankeepit/bloomwinnow)** asks the AI plans you already
   pay for (ChatGPT, Gemini, Claude and others), signed in on a computer you own, so an answer
   costs nothing beyond the plan. vid2lang can use it for whole reports, translations and
-  transcripts. **It needs one more program on that computer, onebrowser, which isn't public
-  yet.** Until it is, this part can be read but not used, and it is off unless you turn it on.
+  transcripts. **It needs one more program on that computer,
+  [onebrowser](https://github.com/wecankeepit/onebrowser).** This part is off unless you turn it on.
 
 ### Turning bloomwinnow on
 
 1. In [bloomwinnow](https://bloomwinnow.web.app), or your own copy of it, sign in, pair your
-   computer in the settings and make an API key there. For your own copy, put its address in
+   computer (with onebrowser running on it) in the settings and make an API key there. For your own copy, put its address in
    place of `bloomwinnow.web.app` (`grep -rn "bloomwinnow.web.app" .` finds it).
 2. Give vid2lang the key twice: as the function secret `BLOOMWINNOW_KEY`, and as a line in the
    worker's `~/.config/vid2lang/secrets.env`.

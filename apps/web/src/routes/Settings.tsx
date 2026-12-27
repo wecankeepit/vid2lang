@@ -357,7 +357,7 @@ function Connections() {
         <p className="muted small">
           In a copy of vid2lang that you run yourself, <a href="https://bloomwinnow.web.app">bloomwinnow</a> can ask the
           plans you are signed in to on a computer of your own, instead of a key that is billed for each use. The
-          program for that computer, onebrowser, isn&rsquo;t public yet. The README says how to turn it on.
+          program for that computer is <a href="https://github.com/wecankeepit/onebrowser">onebrowser</a>. The README says how to turn it on.
         </p>
       </div>
 
