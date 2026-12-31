@@ -155,6 +155,27 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == uid;
     }
 
+    /**
+     * A visitor's own library (docs/OWN-LIBRARY.md): their jobs, videos, runs and reports, made
+     * with their own keys. Theirs to read and nobody else's, the allowlist's people included,
+     * and written by the server alone. Their keys are not here: those are sealed in
+     * `users/{uid}/connectionKeys`, closed above to everyone.
+     */
+    match /libraries/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+      match /{document=**} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow write: if false;
+      }
+    }
+
+    // Whether that lane is open and its daily limits. Public, because the sign-in page says it.
+    match /config/library {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
     // Everything the app displays. Read-only from the client; writes come from the server.
     match /jobs/{jobId} {
       allow read: if allowlisted();

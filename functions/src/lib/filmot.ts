@@ -1,5 +1,6 @@
 import { HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
+import { scrubKeys } from '@vid2lang/shared';
 import type {
   CaptionHit,
   ChannelHit,
@@ -159,7 +160,7 @@ export class FilmotRapidApi implements FilmotProvider {
       logger.error('filmot api error', {
         endpoint,
         status: response.status,
-        body: body.slice(0, 400),
+        body: scrubKeys(body.slice(0, 400), [this.apiKey]),
       });
       throw httpsErrorFor(response.status, body);
     }

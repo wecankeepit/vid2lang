@@ -3,13 +3,14 @@ import { Link, useParams } from 'react-router-dom';
 import {
   contentBlockExplanation,
   estimateJobUsd,
+  hasWatchUrl,
   isEngine,
   isPaidKind,
   transcriptSourceLabel,
-  type Engine,
   type ReportKind,
   type RunDoc,
 } from '@vid2lang/shared';
+import { inOwnLibrary } from '../lib/library.js';
 import { useJob, useJobRuns, useReportsFor, useVideos } from '../lib/data.js';
 import {
   messageFor,
@@ -103,9 +104,13 @@ export default function JobDetail() {
 
       <div className="summary">
         <StatusPill status={job.status} />
-        <a href={job.sourceUrl} target="_blank" rel="noreferrer">
-          {job.sourceUrl}
-        </a>
+        {/^https?:/.test(job.sourceUrl) ? (
+          <a href={job.sourceUrl} target="_blank" rel="noreferrer">
+            {job.sourceUrl}
+          </a>
+        ) : (
+          <span>{job.sourceUrl}</span>
+        )}
         <span className="muted">{job.engines.join(' + ')}</span>
         <Progress counts={job.counts} />
         <span className="muted">{formatUsd(totalEstimate(job))} estimated</span>
@@ -163,13 +168,17 @@ export default function JobDetail() {
             return (
               <tr key={videoId}>
                 <td>
-                  <a
-                    href={`https://www.youtube.com/watch?v=${videoId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {video?.title ?? videoId}
-                  </a>
+                  {hasWatchUrl(undefined, videoId) ? (
+                    <a
+                      href={`https://www.youtube.com/watch?v=${videoId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {video?.title ?? videoId}
+                    </a>
+                  ) : (
+                    (video?.title ?? videoId)
+                  )}
                   {video?.channel ? <div className="muted">{video.channel}</div> : null}
                 </td>
                 <td className="numeric">
@@ -227,6 +236,9 @@ function RunCell({
   hasReport: boolean;
 }) {
   if (!run) return <span className="muted">—</span>;
+  if (inOwnLibrary()) {
+    return <OwnRunCell run={run} videoId={videoId} engine={engine} hasReport={hasReport} />;
+  }
   return (
     <div className="run">
       <span className={`pill ${run.stage}`}>
@@ -354,6 +366,41 @@ function RunCell({
   );
 }
 
+/** The server refuses a second run before this long, so the page does not offer one either. */
+const STUCK_AFTER_MS = 20 * 60 * 1000;
+
+/** A run in a visitor's library: one way to make a report, and one way to try again. */
+function OwnRunCell({
+  run,
+  videoId,
+  engine,
+  hasReport,
+}: {
+  run: RunDoc;
+  videoId: string;
+  engine: ReportKind;
+  hasReport: boolean;
+}) {
+  const [now] = useState(() => Date.now());
+  const over = run.stage === 'done' || run.stage === 'failed';
+  const stuck = !over && now - startedAtMillis(run) > STUCK_AFTER_MS;
+  return (
+    <div className="run">
+      <span className={`pill ${run.stage}`}>{run.stage}</span>
+      {run.error ? <div className="error small">{run.error}</div> : null}
+      {stuck ? <div className="muted small">This stopped without finishing.</div> : null}
+      <div className="run-actions">
+        {hasReport ? <Link to={`/reports/${videoId}/${engine}`}>report</Link> : null}
+        {over || stuck ? (
+          <button type="button" className="link" onClick={() => void rerun(videoId, engine)}>
+            run again
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /**
  * What to offer when Gemini has refused a video's content twice.
  *
@@ -467,7 +514,7 @@ async function queueFile(videoId: string, runId: string): Promise<void> {
   }
 }
 
-async function rerun(videoId: string, engine: Engine): Promise<void> {
+async function rerun(videoId: string, engine: ReportKind): Promise<void> {
   try {
     await rerunEngine(videoId, engine);
   } catch (error) {

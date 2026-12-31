@@ -3,9 +3,12 @@ import {
   newUploadId,
   uploadRejection,
   uploadStoragePath,
+  type LibraryUpload,
   type UploadItem,
 } from '@vid2lang/shared';
 import { storage } from './firebase.js';
+import { inOwnLibrary } from './library.js';
+import { uploadToGoogle } from './ownUpload.js';
 
 /**
  * Getting a file from someone's disk into the bucket.
@@ -60,7 +63,10 @@ export function prepare(file: File, uid: string): PendingUpload {
 export function upload(
   pending: PendingUpload,
   onProgress: (fraction: number) => void,
-): { promise: Promise<UploadItem>; cancel: () => void } {
+): { promise: Promise<UploadItem | LibraryUpload>; cancel: () => void } {
+  if (inOwnLibrary()) {
+    return { promise: uploadToGoogle(pending, onProgress), cancel: () => {} };
+  }
   if (!storage) {
     return {
       promise: Promise.reject(new Error('Storage is not configured.')),

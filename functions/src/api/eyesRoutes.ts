@@ -48,7 +48,7 @@ import {
 import { assertUploadItem } from '../callable/createUploadJob.js';
 import { ApiError, invalid, notFound } from './errors.js';
 import { ApiResult, route } from './router.js';
-import { requireAllowlisted } from './routes.js';
+import { requireAllowlisted, requireOwner } from './routes.js';
 
 /**
  * `POST /eyes` and `GET /eyes/{eyesId}`: the time-ranged eyes endpoint (step D).
@@ -281,7 +281,7 @@ route(
   'POST',
   '/eyes',
   async ({ caller, body }) => {
-    await requireAllowlisted(caller.uid);
+    await requireOwner(caller.uid);
     const parsed = parseEyesRequest(body);
     const resolved = await resolveSource(caller.uid, parsed);
 

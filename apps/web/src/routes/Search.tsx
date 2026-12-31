@@ -10,6 +10,7 @@ import {
   type ChannelHit,
   type FilmotQuota,
 } from '../lib/callables.js';
+import { MissingKeys } from '../components/MissingKeys.js';
 import { formatDate, formatDuration } from '../lib/format.js';
 
 /**
@@ -119,11 +120,13 @@ export default function Search() {
 
   return (
     <section className="page wide">
-      <h1>Search</h1>
+      <h1 data-public data-part="search">Search</h1>
       <p className="muted">
         Full text of what was said. Phrases in double quotes; <code>AND</code>, <code>OR</code>,{' '}
         <code>NEAR/5</code> between terms.
       </p>
+
+      <MissingKeys names={['filmot']} />
 
       <form onSubmit={(e) => void runSearch(e)} className="url-form">
         <input

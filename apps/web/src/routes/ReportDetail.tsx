@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import {
   canWatchWithSubtitles,
   hasCurrentPdf,
+  hasWatchUrl,
   isPaidKind,
   transcriptSourceLabel,
   type Engine,
@@ -28,7 +29,7 @@ import { formatUsd } from '../lib/format.js';
 export default function ReportDetail() {
   const { videoId, engine } = useParams<{ videoId: string; engine: Engine }>();
   const { data: report, loading, error } = useReport(videoId, engine);
-  const { profile } = useAuth();
+  const { library, reportLanguage } = useAuth();
   const [watchable, setWatchable] = useState(false);
 
   /**
@@ -46,7 +47,7 @@ export default function ReportDetail() {
       .then((transcript) => {
         if (live) {
           setWatchable(
-            canWatchWithSubtitles(transcript, profile?.settings?.reportLanguage ?? 'en'),
+            canWatchWithSubtitles(transcript, reportLanguage),
           );
         }
       })
@@ -54,7 +55,7 @@ export default function ReportDetail() {
     return () => {
       live = false;
     };
-  }, [videoId, profile?.settings?.reportLanguage]);
+  }, [videoId, reportLanguage]);
 
   const [markdown, setMarkdown] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -123,22 +124,24 @@ export default function ReportDetail() {
         <span className="muted">{report.model}</span>
         <span className="muted">{report.channel}</span>
         <span className="muted">transcript: {transcriptSourceLabel(report.transcriptSource)}</span>
-        <a
-          href={`https://www.youtube.com/watch?v=${report.videoId}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          watch
-        </a>
+        {hasWatchUrl(undefined, report.videoId) ? (
+          <a
+            href={`https://www.youtube.com/watch?v=${report.videoId}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            watch
+          </a>
+        ) : null}
         {watchable ? (
           /* Only when the transcript is not in the reader's language and a translation
              exists — `canWatchWithSubtitles` answers both halves, and the condition lives in
              `packages/shared` with its tests rather than here. */
-          <Link to={`/reports/${report.videoId}/${report.engine}/watch`}>
+          <Link to={`/reports/${report.videoId}/${report.engine}/watch`} data-part="watch">
             watch with subtitles
           </Link>
         ) : null}
-        <Link to={`/compare/${report.videoId}`}>compare engines</Link>
+        {library ? null : <Link to={`/compare/${report.videoId}`}>compare engines</Link>}
         <span className="spacer" />
         <button
           type="button"
@@ -163,6 +166,10 @@ export default function ReportDetail() {
           >
             Download .pdf
           </button>
+        ) : library ? (
+          <button type="button" disabled={!markdown} onClick={() => window.print()}>
+            Save as PDF
+          </button>
         ) : (
           <span className="muted small" title="The worker renders it from this report's Markdown.">
             .pdf pending
@@ -172,7 +179,7 @@ export default function ReportDetail() {
             button that offered to would either fail at the callable or, worse, quietly queue
             a paid analysis nobody asked for. The way to get an analysed report for this video
             is a new job, which is a different act with a different price. */}
-        {isPaidKind(report.engine) ? (
+        {isPaidKind(report.engine) || library ? (
         <button
           type="button"
           disabled={busy}
@@ -180,7 +187,7 @@ export default function ReportDetail() {
             setBusy(true);
             setNotice(null);
             setFetchError(null);
-            rerunEngine(report.videoId, report.engine as Engine)
+            rerunEngine(report.videoId, report.engine)
               .then((result) =>
                 setNotice(
                   `Queued a new ${result.engine} run, about ${formatUsd(result.estimatedCostUsd)}. ` +

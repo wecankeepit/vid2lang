@@ -3,12 +3,13 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { GoogleGenAI } from '@google/genai';
-import { requireAllowlisted } from '../lib/auth.js';
+import { isOwnerAccount, requireAllowlisted } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
 import { ceilingLog, requestIdFor, textAsksEnabled } from '../lib/bloomwinnow.js';
 import { askTextAndWait } from '../lib/inference/router.js';
+import { SHAPE_SCHEMA, prompt, startsFrom } from '../lib/paragraphs.js';
 
 /**
  * Paragraph breaks for the prose view of an agentic transcript.
@@ -25,51 +26,6 @@ import { askTextAndWait } from '../lib/inference/router.js';
  */
 
 const MODEL = 'gemini-3.8-flash';
-/** Kept as a literal rather than inferred: the Functions package does not depend on zod. */
-const SHAPE_SCHEMA = {
-  type: 'object',
-  properties: { starts: { type: 'array', items: { type: 'integer', minimum: 0 } } },
-  required: ['starts'],
-} as const;
-
-function prompt(count: number, mode: string, text: string): string {
-  const subject =
-    mode === 'heard'
-      ? 'a transcript of what was said, one line per caption segment'
-      : 'a shot-by-shot description of what the camera saw, one line per shot';
-  return `You are grouping ${subject} into readable paragraphs.
-
-There are ${count} entries, in time order:
-
-${text}
-
-Return the indices at which a new paragraph begins. The first paragraph always begins at 0. Break where the subject, scene, speaker, or train of thought changes — not merely because time passed. Aim for three to eight entries per paragraph; a short passage may be one paragraph, and a long continuous one several.
-
-Return only JSON: {"starts":[0,4,9]}`;
-}
-
-/**
- * The answer's indices, validated.
- *
- * Lifted out so the Gemini path and the bloomwinnow path are checked by the same code.
- * bloomwinnow's own schema check is looser than Gemini's — it covers a subset of JSON Schema
- * and never retries (§15.19 A) — so this is the validation that matters, and it is the same
- * one that already stood behind Gemini's stricter `response_format`.
- */
-function startsFrom(raw: string, lineCount: number): number[] {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '');
-  const parsed = JSON.parse(cleaned) as { starts?: unknown };
-  if (!Array.isArray(parsed.starts)) throw new Error('the model did not return indices');
-  const indices = parsed.starts.filter(
-    (index): index is number => typeof index === 'number' && Number.isInteger(index),
-  );
-  return [...new Set([0, ...indices])]
-    .filter((index) => index >= 0 && index < lineCount)
-    .sort((a, b) => a - b);
-}
 
 /**
  * How long this call may wait on the gateway.
@@ -91,7 +47,7 @@ export const shapeParagraphs = onCall<
   // a shorter one there would abandon a call the function is still paying for.
   { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY], timeoutSeconds: 600 },
   async (request) => {
-    await requireAllowlisted(request);
+    const uid = await requireAllowlisted(request);
 
     const text = String(request.data?.text ?? '').trim();
     const mode = request.data?.mode === 'heard' ? 'heard' : 'seen';
@@ -114,6 +70,9 @@ export const shapeParagraphs = onCall<
     if (Array.isArray(stored) && stored.every((n) => typeof n === 'number')) {
       return { starts: stored as number[] };
     }
+    // Asking a model is the owner's alone (`requireOwnerAccount`). Another reader gets the
+    // shape the owner's own reading left behind, or the transcript as one paragraph.
+    if (!(await isOwnerAccount(uid))) return { starts: [0] };
 
     try {
       let raw: string;

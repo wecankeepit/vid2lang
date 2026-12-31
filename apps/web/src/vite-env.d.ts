@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_RECAPTCHA_SITE_KEY?: string;
   readonly VITE_APPCHECK_DEBUG_TOKEN?: string;
   readonly VITE_USE_EMULATORS?: string;
+  readonly VITE_BOX_SERVER?: string;
   readonly VITE_AUTH_FLOW?: 'popup' | 'redirect';
 }
 

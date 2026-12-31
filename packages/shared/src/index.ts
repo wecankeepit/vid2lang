@@ -29,3 +29,5 @@ export * from './budget.js';
 export * from './batch.js';
 export * from './router.js';
 export * from './connectionKeys.js';
+export * from './library.js';
+export * from './libraryPrompt.js';

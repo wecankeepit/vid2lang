@@ -15,7 +15,7 @@ import {
   type Engine,
   type SourceType,
 } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { db } from '../lib/firebase.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { budgetVerdict } from '../lib/budget.js';
@@ -287,7 +287,7 @@ async function headroom(
 export const expandUrl = onCall<ExpandUrlRequest, Promise<ExpandUrlResponse>>(
   { ...CALLABLE_OPTIONS, secrets: [YOUTUBE_API_KEY], timeoutSeconds: 120 },
   async (request) => {
-    const uid = await requireAllowlisted(request);
+    const uid = await requireOwnerAccount(request);
     return expandUrlForCaller(uid, request.data);
   },
 );

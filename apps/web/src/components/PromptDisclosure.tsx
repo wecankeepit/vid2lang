@@ -5,13 +5,17 @@ import {
   GEMINI_MEDIA_RESOLUTION,
   GEMINI_SYSTEM_INSTRUCTION,
   GEMINI_USER_PROMPT,
+  TRANSCRIBE_SYSTEM_INSTRUCTION,
   TWELVELABS_PROMPT,
   analysisJsonSchema,
   eyesJsonSchema,
   eyesOutputLanguageInstruction,
   isPaidKind,
   languageName,
+  metadataInstruction,
   outputLanguageInstruction,
+  transcribePrompt,
+  transcribeSchema,
   translationSystemInstruction,
   type ReportKind,
 } from '@vid2lang/shared';
@@ -41,9 +45,12 @@ import {
 export function PromptDisclosure({
   engines,
   reportLanguage,
+  ownLibrary = false,
 }: {
   engines: ReportKind[];
   reportLanguage: string;
+  /** A visitor's library: everything goes to Gemini on their key, the transcript included. */
+  ownLibrary?: boolean;
 }) {
   const language = languageName(reportLanguage || 'en');
   const paid = engines.filter(isPaidKind);
@@ -57,12 +64,14 @@ export function PromptDisclosure({
 
   return (
     <section className="prompts" aria-labelledby="prompts-heading">
-      <h2 id="prompts-heading">What is sent to a model</h2>
+      <h2 id="prompts-heading" data-public>What is sent to a model</h2>
       <p className="muted small">
         Every instruction this job can send, exactly as the code sends it. Read-only.
       </p>
 
-      {!paid.length ? (
+      {ownLibrary ? (
+        <p>All of it goes to Google, on your own Gemini key.</p>
+      ) : !paid.length ? (
         /*
          * The honest version of "free costs nothing", and it is not the one that was asked
          * for. A free report is assembled without a model — and every job, free included,
@@ -136,11 +145,38 @@ export function PromptDisclosure({
         </>
       ) : null}
 
-      <Prompt
-        title="Transcript translation"
-        text={translationSystemInstruction(language)}
-        note={`Sent only when the transcript is not already in ${language}. This one runs for every job, including a free one.`}
-      />
+      {ownLibrary ? (
+        <>
+          <Prompt
+            title="Transcript — system instruction"
+            text={TRANSCRIBE_SYSTEM_INSTRUCTION}
+            note="Sent for every report: Gemini listens to the video and writes the words down."
+          />
+          <Prompt
+            title="Transcript — request"
+            text={transcribePrompt(0, 600, reportLanguage)}
+            note="Sent once per ten minutes, with that part's seconds. A part whose answer comes back cut off is asked again in two halves."
+          />
+          <Prompt
+            title="Title and description"
+            text={metadataInstruction(reportLanguage)}
+            note="Sent with the video's title and description, once per video and language."
+          />
+        </>
+      ) : (
+        <Prompt
+          title="Transcript translation"
+          text={translationSystemInstruction(language)}
+          note={`Sent only when the transcript is not already in ${language}. This one runs for every job, including a free one.`}
+        />
+      )}
+
+      {ownLibrary ? (
+        <details className="prompt-schema">
+          <summary>Response schema for the transcript</summary>
+          <pre>{JSON.stringify(transcribeSchema(), null, 2)}</pre>
+        </details>
+      ) : null}
 
       {paid.length ? (
         /*

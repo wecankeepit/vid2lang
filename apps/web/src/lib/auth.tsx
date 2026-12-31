@@ -12,14 +12,26 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { COLLECTIONS, type UserDoc } from '@vid2lang/shared';
+import {
+  COLLECTIONS,
+  DEFAULT_REPORT_LANGUAGE,
+  LIBRARIES,
+  LIBRARY_CONFIG_PATH,
+  libraryConfigFrom,
+  type LibraryDoc,
+  type UserDoc,
+} from '@vid2lang/shared';
 import { auth, db, configError } from './firebase.js';
+import { readShelvesOf } from './library.js';
 import { EMAIL_FOR_SIGN_IN, actionCodeSettings, cleanEmail, linkErrorMessage } from './emailLink.js';
 
 /**
  * Auth plus the allowlist gate, in one place. Signing in is not access: the gate is
  * `users/{uid}.allowlisted`, set out of band, and the same flag the security rules read.
- * A signed-in account without it can see nothing and is told so plainly.
+ * A signed-in account without it sees nothing of the shared archive.
+ *
+ * What it does see, once `config/library` is open, is the same product over a library of its own
+ * (docs/OWN-LIBRARY.md): `library` is then set, and every read and call goes there.
  */
 
 export type AccessState = 'loading' | 'unconfigured' | 'signed-out' | 'not-allowlisted' | 'ready';
@@ -28,6 +40,18 @@ interface AuthContextValue {
   user: User | null;
   profile: UserDoc | null;
   state: AccessState;
+  /** Set for a visitor working in their own library with their own keys; null otherwise. */
+  library: LibraryDoc | null;
+  /** Whether anybody with a Google account may start a library of their own. */
+  libraryOpen: boolean;
+  /**
+   * For somebody who may read the owner's archive and also has a library of their own: which of
+   * the two the pages show. Null for everybody else, who has only one.
+   */
+  archive: 'theirs' | 'own' | null;
+  showArchive: (which: 'theirs' | 'own') => void;
+  /** The language reports are written in, wherever this account's setting for it lives. */
+  reportLanguage: string;
   error: string | null;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -38,6 +62,9 @@ interface AuthContextValue {
   /** Finish a link sign-in with the address it was sent to. */
   finishLink: (email: string) => Promise<void>;
 }
+
+/** Which archive a reader of both last looked at, in this browser. */
+const ARCHIVE_CHOICE = 'vid2lang.archive';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -68,6 +95,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profileResolved, setProfileResolved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [linkNeedsEmail, setLinkNeedsEmail] = useState(false);
+  /** Null until read. A read that fails counts as closed. */
+  const [libraryOpen, setLibraryOpen] = useState<boolean | null>(null);
+  const [libraryDoc, setLibraryDoc] = useState<LibraryDoc | null>(null);
+  const [libraryResolved, setLibraryResolved] = useState(false);
+  const [showTheirs, setShowTheirs] = useState(() => localStorage.getItem(ARCHIVE_CHOICE) === 'theirs');
+
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(
+      doc(db, LIBRARY_CONFIG_PATH),
+      (snapshot) => setLibraryOpen(libraryConfigFrom(snapshot.data()).open),
+      () => setLibraryOpen(false),
+    );
+  }, []);
+
+  useEffect(() => {
+    setLibraryDoc(null);
+    setLibraryResolved(false);
+    if (!db || !user) return;
+    return onSnapshot(
+      doc(db, LIBRARIES, user.uid),
+      (snapshot) => {
+        setLibraryDoc((snapshot.data() as LibraryDoc | undefined) ?? null);
+        setLibraryResolved(true);
+      },
+      () => setLibraryResolved(true),
+    );
+  }, [user]);
 
   // Opened from an emailed link: finish signing in, then take the link out of the address bar.
   useEffect(() => {
@@ -158,21 +213,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }, [user]);
 
+  /**
+   * New work in the archive runs on its owner's keys, so only its owner may start it. Everybody
+   * else works in a library of their own; those on the allowlist may still read the archive.
+   */
+  const reader = profile?.allowlisted === true;
+  const isOwner = reader && profile?.owner === true;
+  // Somebody who already has a library keeps it, and may empty it, when it closes.
+  const mayHaveLibrary = libraryOpen === true || libraryDoc !== null;
+
   const state: AccessState = configError
     ? 'unconfigured'
     : !authResolved || (user !== null && !profileResolved)
       ? 'loading'
       : !user
         ? 'signed-out'
-        : profile?.allowlisted === true
+        : isOwner
           ? 'ready'
-          : 'not-allowlisted';
+          : libraryOpen === null || !libraryResolved
+            ? 'loading'
+            : reader || mayHaveLibrary
+              ? 'ready'
+              : 'not-allowlisted';
+
+  const archive = state === 'ready' && reader && mayHaveLibrary ? (showTheirs ? 'theirs' : 'own') : null;
+  const visitor =
+    state === 'ready' && user && !isOwner && mayHaveLibrary && archive !== 'theirs' ? user.uid : null;
+  // During render, so that the first page below already reads from the right place.
+  readShelvesOf(visitor);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       profile,
       state,
+      library: visitor ? (libraryDoc ?? { uid: visitor }) : null,
+      libraryOpen: libraryOpen === true,
+      archive,
+      showArchive: (which) => {
+        localStorage.setItem(ARCHIVE_CHOICE, which);
+        setShowTheirs(which === 'theirs');
+        // The two hold different reports, so a page open on one of them has nothing to show.
+        window.location.assign('/reports');
+      },
+      reportLanguage:
+        (visitor ? libraryDoc?.language : profile?.settings?.reportLanguage) ||
+        DEFAULT_REPORT_LANGUAGE,
       error: error ?? configError,
       signIn: async () => {
         if (!auth) throw new Error(configError ?? 'Firebase is not configured.');
@@ -242,7 +328,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await completeLink(email);
       },
     }),
-    [user, profile, state, error, linkNeedsEmail],
+    [user, profile, state, error, linkNeedsEmail, visitor, archive, libraryDoc, libraryOpen],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

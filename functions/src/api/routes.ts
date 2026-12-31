@@ -27,6 +27,7 @@ import {
   workerLiveness,
   type CaptionsState,
 } from '../lib/captions.js';
+import { isOwnerAccount, OWNER_ONLY_MESSAGE } from '../lib/auth.js';
 import { ApiError, invalid, notFound } from './errors.js';
 
 /**
@@ -51,6 +52,12 @@ export async function requireAllowlisted(uid: string): Promise<void> {
   }
 }
 
+/** For every route that starts work: see `requireOwnerAccount` in `lib/auth.ts`. */
+export async function requireOwner(uid: string): Promise<void> {
+  await requireAllowlisted(uid);
+  if (!(await isOwnerAccount(uid))) throw new ApiError('forbidden', OWNER_ONLY_MESSAGE);
+}
+
 /** A Firestore timestamp as something JSON can carry. */
 function iso(value: unknown): string | null {
   const stamp = value as Timestamp | undefined;
@@ -60,7 +67,7 @@ function iso(value: unknown): string | null {
 // ---------------------------------------------------------------------------- jobs
 
 route('POST', '/jobs', async ({ caller, body }) => {
-  await requireAllowlisted(caller.uid);
+  await requireOwner(caller.uid);
   const input = (body ?? {}) as {
     urls?: string[];
     searchQuery?: string;
@@ -328,7 +335,7 @@ export const uploadDeps = {
 };
 
 route('POST', '/uploads/init', async ({ caller, body }) => {
-  await requireAllowlisted(caller.uid);
+  await requireOwner(caller.uid);
   const input = (body ?? {}) as { originalName?: string; sizeBytes?: number };
   const { newUploadId, uploadRejection } = await import('@vid2lang/shared');
 
@@ -358,7 +365,7 @@ route('POST', '/uploads/init', async ({ caller, body }) => {
 // --------------------------------------------------------------------------- search
 
 route('GET', '/search', async ({ caller, query }) => {
-  await requireAllowlisted(caller.uid);
+  await requireOwner(caller.uid);
   const q = (query.query ?? '').trim();
   if (!q) throw invalid('`query` is required.');
 
@@ -538,7 +545,7 @@ async function captionsBody(
 }
 
 route('POST', '/captions', async ({ caller, body }) => {
-  await requireAllowlisted(caller.uid);
+  await requireOwner(caller.uid);
   const input = (body ?? {}) as { videoId?: string; lang?: string };
   const videoId = typeof input.videoId === 'string' ? input.videoId.trim() : '';
   if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {

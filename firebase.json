@@ -23,6 +23,16 @@
         "*.map",
         ".secret.local"
       ]
+    },
+    {
+      "source": "box",
+      "codebase": "wikiware",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "*.log"
+      ]
     }
   ],
   "hosting": {
@@ -36,6 +46,10 @@
       {
         "source": "/api/**",
         "function": "api"
+      },
+      {
+        "source": "/or/**",
+        "function": "wikiware"
       },
       {
         "source": "**",

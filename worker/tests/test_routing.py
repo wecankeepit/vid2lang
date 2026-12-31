@@ -250,6 +250,6 @@ class TestAnotherUser:
     def test_a_user_with_nothing_connected_gets_no_router(self) -> None:
         assert routing.router_for(None, world({}), given_router()[0], uid="u1", now=NOW) is None
 
-    def test_a_user_document_that_is_not_there_leaves_the_given_router(self) -> None:
+    def test_a_user_who_cannot_be_read_gets_none_of_the_owners_seats(self) -> None:
         given, _ = given_router()
-        assert routing.router_for(None, world(None), given, uid="ghost", now=NOW) is given
+        assert routing.router_for(None, world(None), given, uid="ghost", now=NOW) is None

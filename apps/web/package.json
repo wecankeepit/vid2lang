@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "story": "node ../../box/wikiware/story.js ../../annotations.json story.parts.json public/story.json",
+    "build": "pnpm story && tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "test": "tsx --test src/**/*.test.ts"

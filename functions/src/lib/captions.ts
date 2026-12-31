@@ -37,6 +37,8 @@ export const VERBATIM_SOURCES: ReadonlySet<string> = new Set<TranscriptSource>([
   // A subscription seat transcribing the audio. It writes what was said, fillers included,
   // so it is speech and servable as captions; it is not Whisper and must not be named so.
   'bloomwinnow_audio',
+  // Asked for word for word, in the language spoken. Only visitors' own libraries hold it.
+  'gemini_transcribed',
 ]);
 
 export function isVerbatim(source: string | null | undefined): boolean {

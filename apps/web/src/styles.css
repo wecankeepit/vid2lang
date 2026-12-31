@@ -35,7 +35,7 @@ code {
   border-radius: 3px;
 }
 
-.shell { min-height: 100vh; }
+.shell { min-height: calc(100vh - var(--wikiware-room, 0px)); }
 
 header {
   display: flex;
@@ -50,6 +50,8 @@ header {
 .who { color: var(--muted); font-size: 0.85rem; }
 
 nav { display: flex; gap: 0.25rem; }
+/* On a phone the bar takes several lines rather than making the page wider than the screen. */
+@media (max-width: 52rem) { header, nav { flex-wrap: wrap; } header { gap: 0.4rem 1rem; } }
 
 nav a {
   color: var(--muted);
@@ -133,7 +135,7 @@ fieldset.engines label { display: flex; align-items: center; gap: 0.4rem; }
   padding-top: 0.9rem;
   margin-top: 1rem;
   position: sticky;
-  bottom: 0;
+  bottom: var(--wikiware-room, 0px);
   background: var(--bg);
 }
 .estimate { display: flex; gap: 0.9rem; align-items: baseline; flex-wrap: wrap; }
@@ -727,3 +729,21 @@ button:disabled { color: var(--muted); cursor: default; }
   .page { max-width: none; padding: 0; }
   .report, .agentic-transcript p { break-inside: avoid; }
 }
+
+/* A visitor's own library: keys, and what is still missing. */
+.missing-keys {
+  border: 1px solid #c99a2e;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+}
+.missing-keys p { margin: 0 0 0.4rem; }
+.missing-keys ul { margin: 0; padding-left: 1.1rem; }
+.own-key {
+  border-top: 1px solid var(--line);
+  padding: 0.9rem 0 0.4rem;
+}
+.own-key h3 { font-size: 1rem; margin: 0 0 0.4rem; }
+.own-key a, .missing-keys a, .plain-words a { color: var(--accent); }
+.plain-words { max-width: 40rem; padding-left: 1.1rem; }
+.plain-words li { margin-bottom: 0.5rem; }

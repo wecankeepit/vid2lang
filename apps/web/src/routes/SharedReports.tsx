@@ -54,7 +54,7 @@ export default function SharedReports() {
               try { save(`${filename}.pdf`, await getSharedReportPdf(token, report.engine), 'application/pdf'); }
               catch { setDownloadError('The PDF could not be downloaded. Try again or reload the shared page.'); }
               finally { setDownloading(false); }
-            }}>{downloading ? 'Downloading…' : 'Download .pdf'}</button> : <span className="muted small">.pdf pending</span>}
+            }}>{downloading ? 'Downloading…' : 'Download .pdf'}</button> : <button type="button" onClick={() => window.print()}>Save as PDF</button>}
           </div>
           {downloadError ? <p role="alert" className="error">{downloadError}</p> : null}
           <ReportFrontMatter values={frontMatter} />

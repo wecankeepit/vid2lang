@@ -1,6 +1,6 @@
 import { HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
-import { parseIso8601Duration, watchUrl, type YouTubeRef } from '@vid2lang/shared';
+import { parseIso8601Duration, scrubKeys, watchUrl, type YouTubeRef } from '@vid2lang/shared';
 
 /**
  * A thin YouTube Data API v3 client, only as much as `expandUrl` needs.
@@ -106,17 +106,17 @@ async function call<T>(api: Api, path: string, params: Record<string, string>, c
 
   if (!response.ok) {
     const body = await response.text();
-    logger.error('youtube api error', { path, status: response.status, body: body.slice(0, 500) });
+    logger.error('youtube api error', { path, status: response.status, body: scrubKeys(body.slice(0, 500), [api.key]) });
     if (response.status === 403 && body.includes('quotaExceeded')) {
       throw new HttpsError('resource-exhausted', 'The YouTube API daily quota is used up.');
     }
     if (response.status === 403) {
-      throw new HttpsError('permission-denied', `YouTube refused the request: ${body.slice(0, 200)}`);
+      throw new HttpsError('permission-denied', `YouTube refused the request: ${scrubKeys(body.slice(0, 200), [api.key])}`);
     }
     if (response.status === 404) {
       throw new HttpsError('not-found', 'YouTube has nothing at that address.');
     }
-    throw new HttpsError('internal', `YouTube API ${response.status}: ${body.slice(0, 200)}`);
+    throw new HttpsError('internal', `YouTube API ${response.status}: ${scrubKeys(body.slice(0, 200), [api.key])}`);
   }
   return (await response.json()) as T;
 }

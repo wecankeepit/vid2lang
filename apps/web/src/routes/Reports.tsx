@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { transcriptSourceLabel, ReportKind, type ReportKind as Kind } from '@vid2lang/shared';
+import { LIBRARY_KINDS, transcriptSourceLabel, ReportKind, type ReportKind as Kind } from '@vid2lang/shared';
 import { Thumbnail } from '../components/Thumbnail.js';
 import { useReports, useVideos } from '../lib/data.js';
 import { formatDate } from '../lib/format.js';
 import { downloadReports, type ZipProgress } from '../lib/download.js';
 import { messageFor } from '../lib/callables.js';
+import { inOwnLibrary } from '../lib/library.js';
 import { DeleteReportsDialog } from '../components/DeleteReportsDialog.js';
 
 /**
@@ -195,7 +196,7 @@ export default function Reports() {
   if (loading) {
     return (
       <section className="page">
-        <h1>Reports</h1>
+        <h1 data-public data-part="reports">Reports</h1>
         <p className="muted">Loading…</p>
       </section>
     );
@@ -203,7 +204,7 @@ export default function Reports() {
   if (error) {
     return (
       <section className="page">
-        <h1>Reports</h1>
+        <h1 data-public data-part="reports">Reports</h1>
         <p className="error">{error}</p>
       </section>
     );
@@ -211,7 +212,7 @@ export default function Reports() {
 
   return (
     <section className="page wide">
-      <h1>Reports</h1>
+      <h1 data-public data-part="reports">Reports</h1>
 
       <div className="toolbar">
         <input
@@ -223,7 +224,7 @@ export default function Reports() {
           className="channel-input"
         />
         <fieldset className="engines inline">
-          {ReportKind.options.map((kind) => (
+          {(inOwnLibrary() ? LIBRARY_KINDS : ReportKind.options).map((kind) => (
             <label key={kind}>
               <input
                 type="checkbox"
@@ -408,7 +409,7 @@ export default function Reports() {
                     ) : null}
                     {preview(report.summary)}
                   </div>
-                  {paired.has(report.videoId) ? (
+                  {!inOwnLibrary() && paired.has(report.videoId) ? (
                     <Link className="small" to={`/compare/${report.videoId}`}>
                       compare engines
                     </Link>
@@ -445,8 +446,10 @@ function zipSummary(result: ZipProgress): string | null {
   }
   if (result.missingPdf.length) {
     parts.push(
-      `${result.missingPdf.length} report(s) have no PDF twin yet, so the zip has their ` +
-        'Markdown only. The worker makes the PDF shortly after each report.',
+      inOwnLibrary()
+        ? 'The zip holds Markdown files. For a PDF, open a report and choose Save as PDF.'
+        : `${result.missingPdf.length} report(s) have no PDF twin yet, so the zip has their ` +
+            'Markdown only. The worker makes the PDF shortly after each report.',
     );
   }
   return parts.length ? parts.join(' ') : null;

@@ -1,0 +1,576 @@
+[
+ {
+  "id": "a001",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "The human wants to find videos by what is said in them. Titles and descriptions often don’t reveal it, but the subtitles do, and there is a service that has collected them for a great many videos.",
+  "about": [
+   {
+    "part": "title"
+   },
+   {
+    "part": "search"
+   }
+  ]
+ },
+ {
+  "id": "a002",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "Whoever gives the address of a video is to receive a written report on it. It should hold every spoken word and also what can be seen. A whole channel or a playlist should work too, and then each video gets its own report.",
+  "about": [
+   {
+    "part": "title"
+   },
+   {
+    "part": "new-job"
+   },
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a003",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "A report is a video in a more compact form. The human doesn’t want to settle yet what it will be used for. So it should be a simple text file that every program can read, with the full transcript as the least it must contain, and notes on style and pictures besides.",
+  "about": [
+   {
+    "part": "report"
+   },
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a004",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "The videos themselves don’t have to be kept. As soon as a report is written, its video can go.",
+  "about": [
+   {
+    "part": "report"
+   },
+   {
+    "part": "privacy"
+   }
+  ]
+ },
+ {
+  "id": "a005",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "There should be a limit on how many videos are taken on at a time, so that one can follow what is happening.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a006",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "The human already asks a language model about videos and likes how fast it answers. But an answer to one question isn’t a complete report. They want to have two services do the same work independently, so that each keeps an eye on the other.",
+  "about": [
+   {
+    "part": "engines"
+   },
+   {
+    "part": "compare"
+   }
+  ]
+ },
+ {
+  "id": "a007",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "One signs in and lands on the sign-in page again, over and over. This has to be mended before anything else.",
+  "about": [
+   {
+    "part": "sign-in"
+   }
+  ]
+ },
+ {
+  "id": "a008",
+  "date": "2026-09-03",
+  "subject": "human",
+  "text": "A search finds nothing here, although the same words bring results on the website of the subtitle service. That can’t be right, the human says.",
+  "about": [
+   {
+    "part": "search"
+   }
+  ]
+ },
+ {
+  "id": "a009",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "Some subtitles were written by people and some by a machine. The human wants to know how far each can be relied on. If good ones made by hand exist, they are used. Only where they are missing or fail a check is the sound transcribed anew.",
+  "about": [
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a010",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "One service is enough for everyday use, the human decides, and the second remains for those who want a comparison.",
+  "about": [
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a011",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "If the service can’t open an address by itself, the video is to be fetched and handed over as a file. This should happen on its own, or at least be offered clearly as the next step.",
+  "about": [
+   {
+    "part": "new-job"
+   },
+   {
+    "part": "worker"
+   }
+  ]
+ },
+ {
+  "id": "a012",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "The first reports please the human very much. Only they can’t be saved from the page, and for a while they have to be taken out by another way.",
+  "about": [
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a013",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "In the list each report gets the picture that belongs to its video. It shouldn’t be smaller than people are used to from playlists. This leaves more room beside it for the first lines of the report.",
+  "about": [
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a014",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "Many recordings are really only sound with a still picture, a conversation for example. It would be a waste to have such a picture examined from beginning to end. The program should notice this beforehand and only deal with what is said.",
+  "about": [
+   {
+    "part": "worker"
+   },
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a015",
+  "date": "2026-09-04",
+  "subject": "human",
+  "text": "As far as possible the work is to be done in the cloud. Otherwise the human couldn’t use it from a phone or a tablet.",
+  "about": [
+   {
+    "part": "worker"
+   }
+  ]
+ },
+ {
+  "id": "a016",
+  "date": "2026-09-05",
+  "subject": "human",
+  "text": "The reports should be in the language of the person reading them, whatever is spoken in the video.",
+  "about": [
+   {
+    "part": "settings"
+   },
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a017",
+  "date": "2026-09-06",
+  "subject": "human",
+  "text": "One should also be able to hand in files of one’s own, several at a time, and not only addresses.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a018",
+  "date": "2026-09-06",
+  "subject": "human",
+  "text": "Other programs should be able to request reports as well. For this they need an entrance of their own beside the pages for people.",
+  "about": [
+   {
+    "part": "settings"
+   }
+  ]
+ },
+ {
+  "id": "a019",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "The text file is joined by a version for reading and printing. If one downloads many reports together, each is contained in both forms.",
+  "about": [
+   {
+    "part": "report"
+   },
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a020",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "The human would like to have every report in a folder of their online storage without lifting a finger, the old ones as well as all that are still to come. One chooses the folder in the settings, and if it doesn’t exist yet, one should be able to create it there.",
+  "about": [
+   {
+    "part": "settings"
+   }
+  ]
+ },
+ {
+  "id": "a021",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "The page with the jobs is usually empty. A page that shows nothing most of the time is badly designed, in the human’s opinion.",
+  "about": [
+   {
+    "part": "jobs"
+   }
+  ]
+ },
+ {
+  "id": "a022",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "Others are to use the program too, each with an account of their own. They shouldn’t have to get themselves a key for the AI first.",
+  "about": [
+   {
+    "part": "sign-in"
+   },
+   {
+    "part": "own-keys"
+   }
+  ]
+ },
+ {
+  "id": "a023",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "Not everything needs a language model. The human proposes one more kind of report. It only puts in order what is known about a video anyway, together with its subtitles. It costs nothing and is therefore suited to entire channels. But one has to choose it on purpose.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a024",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "If a channel is taken on a second time, only the new videos should be worked through and not all of them again.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a025",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "The list is going to grow. It needs an order one can change and small boxes to mark several reports, so that they can be downloaded or removed together.",
+  "about": [
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a026",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "Once there is a full report on a video, the free one is of no use anymore. Only the better one is to be kept.",
+  "about": [
+   {
+    "part": "new-job"
+   },
+   {
+    "part": "reports"
+   }
+  ]
+ },
+ {
+  "id": "a027",
+  "date": "2026-09-12",
+  "subject": "human",
+  "text": "The human doesn’t like folders within folders. All the reports are to lie side by side, and each file name says who made the video, in which year and what it is called. Punctuation is left out.",
+  "about": [
+   {
+    "part": "settings"
+   }
+  ]
+ },
+ {
+  "id": "a028",
+  "date": "2026-09-13",
+  "subject": "human",
+  "text": "Below the button that starts a job, the human wants to be able to read everything that is about to be sent to a language model. Nobody should have to guess what it is asked to do.",
+  "about": [
+   {
+    "part": "prompt"
+   }
+  ]
+ },
+ {
+  "id": "a029",
+  "date": "2026-09-13",
+  "subject": "human",
+  "text": "A report should be easy to pass on. Whoever gets the link sees the reports on this one video and nothing else, without an account.",
+  "about": [
+   {
+    "part": "sharing"
+   }
+  ]
+ },
+ {
+  "id": "a030",
+  "date": "2026-09-13",
+  "subject": "human",
+  "text": "The site is to open with the page for a new job and no longer with the search.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a031",
+  "date": "2026-09-13",
+  "subject": "human",
+  "text": "Only a few free reports can be requested at once. Since they cost next to nothing, the human doesn’t see why, and has the limit raised a great deal.",
+  "about": [
+   {
+    "part": "new-job"
+   }
+  ]
+ },
+ {
+  "id": "a032",
+  "date": "2026-09-13",
+  "subject": "human",
+  "text": "The text file may remain plain. But whoever opens a shared link or the printable version should see the same as on the page, with the picture and all the details.",
+  "about": [
+   {
+    "part": "sharing"
+   },
+   {
+    "part": "reports"
+   },
+   {
+    "part": "settings"
+   }
+  ]
+ },
+ {
+  "id": "a033",
+  "date": "2026-09-15",
+  "subject": "human",
+  "text": "The human reads some of the transcripts and isn’t convinced that they are good enough.",
+  "about": [
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a034",
+  "date": "2026-10-09",
+  "subject": "human",
+  "text": "Some videos can’t be processed the usual way and only leave behind an error message in red. The human wants a second way that takes over by itself, for the failed ones too. They ask which other providers could be considered for it.",
+  "about": [
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a035",
+  "date": "2026-11-11",
+  "subject": "human",
+  "text": "On a tablet the human can’t get translated subtitles for videos in a foreign language. If a report already holds the translation, one could watch the video with it here, on any device.",
+  "about": [
+   {
+    "part": "watch"
+   }
+  ]
+ },
+ {
+  "id": "a036",
+  "date": "2026-11-11",
+  "subject": "human",
+  "text": "For this the video need not be copied. The page can show the usual player and lay the subtitles over it. The button only appears if a video isn’t in one’s own language.",
+  "about": [
+   {
+    "part": "watch"
+   }
+  ]
+ },
+ {
+  "id": "a037",
+  "date": "2026-11-11",
+  "subject": "human",
+  "text": "On the tablet the picture won’t fill the whole screen, and in places the translation is missing. Both are put right.",
+  "about": [
+   {
+    "part": "watch"
+   }
+  ]
+ },
+ {
+  "id": "a038",
+  "date": "2026-11-29",
+  "subject": "human",
+  "text": "A transcript tells what one hears. The human misses the same for the eyes, an account from the first moment to the last of who does what, as if one were watching with the sound turned off. The sound may help to understand the pictures better, but this isn’t about what is said.",
+  "about": [
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a039",
+  "date": "2026-11-29",
+  "subject": "human",
+  "text": "It is to be as good as is possible today. How much it costs is a question for later, the human says, and short videos of many different kinds are enough for the first attempts.",
+  "about": [
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a040",
+  "date": "2026-12-15",
+  "subject": "human",
+  "text": "The program shouldn’t have to call every AI service by itself. Bloomwinnow, a sister project, can do this for it and use the subscriptions that people have already. Whoever doesn’t want this leaves it switched off.",
+  "about": [
+   {
+    "part": "settings"
+   },
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a041",
+  "date": "2026-12-16",
+  "subject": "human",
+  "text": "Why does a transcript need times at all? Once this is settled, the human looks for a simpler way to them. If one has the sound and the text, it must be possible to work out cheaply when each word is spoken.",
+  "about": [
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a042",
+  "date": "2026-12-16",
+  "subject": "human",
+  "text": "The second service has outlived its purpose, the human finds. What it offers can now be had better and for less through the sister project.",
+  "about": [
+   {
+    "part": "compare"
+   },
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a043",
+  "date": "2026-12-16",
+  "subject": "human",
+  "text": "The program shouldn’t depend on a single provider. A model that can’t watch videos can still look at many small pictures from one on a sheet.",
+  "about": [
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a044",
+  "date": "2026-12-18",
+  "subject": "human",
+  "text": "Turning speech into text is no longer to be done by one’s own computer. It only takes over what can be done without AI.",
+  "about": [
+   {
+    "part": "worker"
+   },
+   {
+    "part": "report"
+   }
+  ]
+ },
+ {
+  "id": "a045",
+  "date": "2026-12-19",
+  "subject": "human",
+  "text": "So far the human is almost the only one who can use all of this, because it relies on programs of their own. Others should get by with an account at a general provider of language models. Those who have both can switch between them, and nobody sees choices that don’t concern them. What works already must not get worse through this.",
+  "about": [
+   {
+    "part": "own-keys"
+   },
+   {
+    "part": "engines"
+   }
+  ]
+ },
+ {
+  "id": "a046",
+  "date": "2026-12-19",
+  "subject": "human",
+  "text": "It should be enough to connect such an account with a click, or to paste in a key.",
+  "about": [
+   {
+    "part": "own-keys"
+   }
+  ]
+ },
+ {
+  "id": "a047",
+  "date": "2026-12-19",
+  "subject": "human",
+  "text": "The program is only meant to say what kind of help it needs and how good it must be. Who provides it is decided elsewhere, and what is already paid for comes first.",
+  "about": [
+   {
+    "part": "settings"
+   },
+   {
+    "part": "engines"
+   }
+  ]
+ }
+]

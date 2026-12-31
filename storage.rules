@@ -37,6 +37,13 @@ service firebase.storage {
       allow write: if false;
     }
 
+    // A visitor's own library, made with their own keys: theirs to read and nobody else's.
+    // `get` and not `list`: the page asks for files whose names it read from its own documents.
+    match /libraries/{uid}/{path=**} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
     /**
      * Media someone uploaded from their own disk.
      *

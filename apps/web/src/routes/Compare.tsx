@@ -80,7 +80,7 @@ export default function Compare() {
   if (!videoId) {
     return (
       <section className="page">
-        <h1>Compare</h1>
+        <h1 data-public data-part="compare">Compare</h1>
         <p className="muted">
           Pick a video from <Link to="/reports">Reports</Link>. Compare needs both engines to
           have reported on it.
@@ -104,7 +104,7 @@ export default function Compare() {
 
   return (
     <section className="page wide">
-      <h1>{title}</h1>
+      <h1 data-part="compare">{title}</h1>
       <div className="summary">
         <a href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noreferrer">
           watch

@@ -65,7 +65,7 @@ function remember(key: string, value: string): void {
 export function WatchSubtitles() {
   const { videoId = '', engine = '' } = useParams();
   const kind = ReportKind.safeParse(engine);
-  const { profile } = useAuth();
+  const { reportLanguage: viewerLanguage } = useAuth();
   const { data: report, loading, error } = useReport(videoId, kind.success ? kind.data : undefined);
 
   const [transcript, setTranscript] = useState<Transcript | null>(null);
@@ -86,7 +86,6 @@ export function WatchSubtitles() {
   /** When the reader last scrolled the transcript themselves. */
   const scrolledAt = useRef(0);
 
-  const viewerLanguage = profile?.settings?.reportLanguage ?? 'en';
 
   useEffect(() => {
     let live = true;

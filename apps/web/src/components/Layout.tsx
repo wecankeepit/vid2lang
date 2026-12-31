@@ -4,16 +4,18 @@ import { useAuth } from '../lib/auth.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 
 const NAV = [
-  { to: '/search', label: 'Search' },
   { to: '/jobs/new', label: 'New job' },
   { to: '/jobs', label: 'Jobs' },
   { to: '/reports', label: 'Reports' },
+  { to: '/search', label: 'Search' },
   { to: '/compare', label: 'Compare' },
   { to: '/settings', label: 'Settings' },
 ] as const;
 
 export function Layout() {
-  const { user, signOut } = useAuth();
+  const { user, library, signOut } = useAuth();
+  // Compare sets Gemini beside an engine that is retired, so only the shared archive has pairs.
+  const nav = library ? NAV.filter(({ to }) => to !== '/compare') : NAV;
   const location = useLocation();
   const videoId = (matchPath('/reports/:videoId/:engine', location.pathname)
     ?? matchPath('/compare/:videoId', location.pathname))?.params.videoId;
@@ -21,8 +23,8 @@ export function Layout() {
     <div className="shell">
       <header>
         <span className="brand">vid2lang</span>
-        <nav>
-          {NAV.map(({ to, label }) => (
+        <nav data-public>
+          {nav.map(({ to, label }) => (
             <NavLink key={to} to={to} end={to === '/jobs'}>
               {label}
             </NavLink>

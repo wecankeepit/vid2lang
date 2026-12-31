@@ -145,6 +145,24 @@ export async function analyzeEyes(
     }
   }
 
+  const answer = await analyzeEyesDirect(apiKey, options);
+  return fellBackFor ? { ...answer, gatewayFallback: fellBackFor } : answer;
+}
+
+/**
+ * One window, straight to Google on the key given, and never through the gateway.
+ *
+ * Its own function because a visitor's library calls it: that lane must not be able to reach
+ * the site's bloomwinnow account even with the gateway switched on.
+ */
+export async function analyzeEyesDirect(
+  apiKey: string,
+  options: EyesAnalyzeOptions,
+): Promise<EyesAnalyzeResult> {
+  const startSeconds = Math.max(0, Math.floor(options.startSeconds));
+  const endSeconds = Math.floor(options.endSeconds);
+  const mode: EyesProcessing = options.mode ?? EYES_PROCESSING;
+  const model = options.model ?? EYES_MODEL;
   const client = new GoogleGenAI({ apiKey });
 
   /**
@@ -232,7 +250,6 @@ export async function analyzeEyes(
     model,
     mode,
     elapsedMs,
-    ...(fellBackFor ? { gatewayFallback: fellBackFor } : {}),
   };
 }
 

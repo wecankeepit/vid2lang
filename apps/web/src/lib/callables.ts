@@ -1,6 +1,7 @@
 import { httpsCallable, type HttpsCallable } from 'firebase/functions';
-import type { ApiScope, ApiKeySummary, Engine, ReportKind, SourceType, UploadItem } from '@vid2lang/shared';
+import type { ApiScope, ApiKeySummary, Engine, LibraryUpload, ReportKind, SourceType, UploadItem } from '@vid2lang/shared';
 import { functions } from './firebase.js';
+import { callLibrary, inOwnLibrary } from './library.js';
 
 /**
  * Typed handles on the callables. Request and response shapes are duplicated from
@@ -105,6 +106,7 @@ function callable<Req, Res>(
 }
 
 export async function expandUrl(url: string, engines: ReportKind[]): Promise<ExpandUrlResponse> {
+  if (inOwnLibrary()) return callLibrary('expand', { url });
   const call = callable<{ url: string; engines: ReportKind[] }, ExpandUrlResponse>('expandUrl');
   return (await call({ url, engines })).data;
 }
@@ -118,10 +120,13 @@ interface CreateJobRequest {
   /** Free jobs only: transcribe the audio (by a subscription seat) instead of using captions. The name is historical. */
   whisper?: boolean;
   /** Files already uploaded to this user's own prefix in the bucket. */
-  uploads?: UploadItem[];
+  uploads?: UploadItem[] | LibraryUpload[];
+  /** A visitor's library only: mostly slides or stills, so a fifth of the frames are sent. */
+  slides?: boolean;
 }
 
 export async function createJob(request: CreateJobRequest): Promise<CreateJobResponse> {
+  if (inOwnLibrary()) return callLibrary('createJob', request);
   const call = callable<CreateJobRequest, CreateJobResponse>('createJob');
   return (await call(request)).data;
 }
@@ -134,6 +139,7 @@ export async function shapeParagraphs(
   text: string,
   mode: 'seen' | 'heard',
 ): Promise<number[]> {
+  if (inOwnLibrary()) return (await callLibrary<{ starts: number[] }>('shape', { text, mode })).starts;
   // 600 s, matching the function's own timeout. The SDK's default is 70 s, which would
   // abandon a call the function is still paying for and still caching the answer of —
   // the reader would see unshaped prose and the next reader would get the cached shape.
@@ -148,6 +154,7 @@ export async function searchSubtitles(
   query: string,
   options: { page?: number; language?: string; channelId?: string } = {},
 ): Promise<Extract<FilmotSearchResponse, { kind: 'subtitles' }>> {
+  if (inOwnLibrary()) return callLibrary('search', { kind: 'subtitles', query, ...options });
   const call = callable<
     { kind: 'subtitles'; query: string; page?: number; language?: string; channelId?: string },
     FilmotSearchResponse
@@ -160,6 +167,7 @@ export async function searchSubtitles(
 export async function searchChannels(
   query: string,
 ): Promise<Extract<FilmotSearchResponse, { kind: 'channels' }>> {
+  if (inOwnLibrary()) return callLibrary('search', { kind: 'channels', query });
   const call = callable<{ kind: 'channels'; query: string }, FilmotSearchResponse>('filmotSearch');
   const response = (await call({ kind: 'channels', query })).data;
   if (response.kind !== 'channels') throw new Error('unexpected response kind');
@@ -179,12 +187,13 @@ export function messageFor(error: unknown): string {
 
 export interface RerunResponse {
   runId: string;
-  engine: Engine;
+  engine: ReportKind;
   estimatedCostUsd: number;
 }
 
-export async function rerunEngine(videoId: string, engine: Engine): Promise<RerunResponse> {
-  const call = callable<{ videoId: string; engine: Engine }, RerunResponse>('rerunEngine');
+export async function rerunEngine(videoId: string, engine: ReportKind): Promise<RerunResponse> {
+  if (inOwnLibrary()) return callLibrary('rerun', { videoId, engine });
+  const call = callable<{ videoId: string; engine: ReportKind }, RerunResponse>('rerunEngine');
   return (await call({ videoId, engine })).data;
 }
 
@@ -308,6 +317,7 @@ export interface DeleteReportsResponse {
 export async function deleteReports(
   reports: { videoId: string; engine: ReportKind }[],
 ): Promise<DeleteReportsResponse> {
+  if (inOwnLibrary()) return callLibrary('deleteReports', { reports });
   const call = callable<
     { reports: { videoId: string; engine: ReportKind }[] },
     DeleteReportsResponse

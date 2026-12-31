@@ -18,9 +18,11 @@ import {
   DEFAULT_REPORT_LANGUAGE,
   GEMINI_SYSTEM_INSTRUCTION as SYSTEM_INSTRUCTION,
   GEMINI_USER_PROMPT as USER_PROMPT,
+  GEMINI_AUDIO_ONLY_INSTRUCTION as AUDIO_ONLY_INSTRUCTION,
   GEMINI_DISTINCTIVENESS_INSTRUCTION as DISTINCTIVENESS_INSTRUCTION,
   languageName,
   outputLanguageInstruction,
+  scrubKeys,
   estimateGeminiUsd,
   geminiInputTokens,
   watchUrl,
@@ -63,7 +65,7 @@ const RESOLUTION = 'low' as const;
  */
 const RETRY_BACKOFF_MS = [20_000, 45_000];
 
-async function withRetry<T>(what: string, operation: () => Promise<T>): Promise<T> {
+export async function withRetry<T>(what: string, operation: () => Promise<T>): Promise<T> {
   let last: GeminiError | undefined;
   for (let attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt += 1) {
     try {
@@ -78,7 +80,7 @@ async function withRetry<T>(what: string, operation: () => Promise<T>): Promise<
         kind: last.kind,
         attempt: attempt + 1,
         waitMs,
-        message: last.message.slice(0, 200),
+        message: scrubKeys(last.message).slice(0, 200),
       });
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
@@ -101,6 +103,18 @@ export interface AnalyzeChunkOptions {
    */
   fps?: number | null;
   signal?: AbortSignal;
+  /**
+   * A file Google already holds, in place of the video's YouTube address. Absent for every
+   * call the shared archive makes; a visitor's upload is the only thing that sets it.
+   */
+  media?: MediaFile;
+}
+
+export interface MediaFile {
+  uri: string;
+  mimeType: string;
+  /** No picture: asked as sound, with the instruction the worker uses for the same case. */
+  audioOnly: boolean;
 }
 
 export interface AnalyzeChunkResult {
@@ -146,8 +160,10 @@ export class GeminiArm {
     this.client = new GoogleGenAI({ apiKey });
   }
 
-  private systemInstruction(): string {
-    const base = `${SYSTEM_INSTRUCTION}\n\n${outputLanguageInstruction(languageName(this.reportLanguage))}`;
+  private systemInstruction(audioOnly = false): string {
+    const base =
+      `${SYSTEM_INSTRUCTION}\n\n${outputLanguageInstruction(languageName(this.reportLanguage))}` +
+      (audioOnly ? `\n\n${AUDIO_ONLY_INSTRUCTION}` : '');
     return this.distinctive ? `${base}\n\n${DISTINCTIVENESS_INSTRUCTION}` : base;
   }
 
@@ -164,7 +180,9 @@ export class GeminiArm {
             role: 'user',
             parts: [
               {
-                fileData: { fileUri: watchUrl(videoId), mimeType: 'video/*' },
+                fileData: options.media
+                  ? { fileUri: options.media.uri, mimeType: options.media.mimeType }
+                  : { fileUri: watchUrl(videoId), mimeType: 'video/*' },
                 // Per-part rather than in a generationConfig: the Developer API rejects
                 // that outright — "generationConfig parameter is only supported in Gemini
                 // Enterprise Agent Platform mode" — and counting at the default resolution
@@ -243,14 +261,16 @@ export class GeminiArm {
     const interaction = await withRetry('interactions.create', () =>
       this.client.interactions.create({
         model: MODEL,
-        system_instruction: this.systemInstruction(),
+        system_instruction: this.systemInstruction(options.media?.audioOnly),
         input: [
-          {
-            type: 'video',
-            uri: watchUrl(videoId),
-            resolution: RESOLUTION,
-            ...staticProcessing(options),
-          },
+          options.media?.audioOnly
+            ? { type: 'audio', uri: options.media.uri, mime_type: options.media.mimeType }
+            : {
+                type: 'video',
+                uri: options.media?.uri ?? watchUrl(videoId),
+                resolution: RESOLUTION,
+                ...staticProcessing(options),
+              },
           { type: 'text', text: USER_PROMPT },
         ],
         response_format: {

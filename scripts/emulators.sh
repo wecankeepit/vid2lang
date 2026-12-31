@@ -47,7 +47,7 @@ if [[ -d "$DIST" ]]; then
     done
   } > "$DIST/.secret.local"
   chmod 600 "$DIST/.secret.local"
-  present=$(for n in "${DECLARED[@]}"; do [[ -n "${!n:-}" ]] && echo "$n"; done | tr '\n' ' ')
+  present=$(for n in "${DECLARED[@]}"; do if [[ -n "${!n:-}" ]]; then echo "$n"; fi; done | tr '\n' ' ')
   echo "emulators: wrote $DIST/.secret.local (set: ${present:-none})" >&2
 else
   echo "emulators: $DIST does not exist; run the functions build first" >&2

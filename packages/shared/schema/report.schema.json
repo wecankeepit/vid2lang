@@ -78,7 +78,8 @@
             "whisper_tiny",
             "gemini_nonverbatim",
             "none_no_speech",
-            "bloomwinnow_audio"
+            "bloomwinnow_audio",
+            "gemini_transcribed"
           ]
         },
         "generated_at": {
@@ -567,7 +568,8 @@
             "whisper_tiny",
             "gemini_nonverbatim",
             "none_no_speech",
-            "bloomwinnow_audio"
+            "bloomwinnow_audio",
+            "gemini_transcribed"
           ]
         },
         "language": {

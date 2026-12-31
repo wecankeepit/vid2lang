@@ -12,6 +12,7 @@ import {
   connectionKeyPath,
   type ConnectionName,
   type ConnectionSecretDoc,
+  type LibrarySecretName,
 } from '@vid2lang/shared';
 import { db } from './firebase.js';
 
@@ -33,7 +34,7 @@ import { db } from './firebase.js';
  */
 
 /** A secret's name: a connection, or the short-lived PKCE verifier of one being made. */
-export type SecretName = ConnectionName | 'openrouter-pkce';
+export type SecretName = ConnectionName | 'openrouter-pkce' | LibrarySecretName;
 
 export class ConnectionKeyError extends Error {
   constructor(
@@ -202,7 +203,7 @@ export async function openSecret(
 /** Seal and store. Overwrites any earlier secret for the connection. */
 export async function storeConnectionSecret(
   uid: string,
-  name: ConnectionName,
+  name: ConnectionName | LibrarySecretName,
   secret: string,
 ): Promise<void> {
   const sealed = await sealSecret(uid, name, secret);
@@ -212,13 +213,16 @@ export async function storeConnectionSecret(
 /** Read and open. Null when nothing is stored. */
 export async function readConnectionSecret(
   uid: string,
-  name: ConnectionName,
+  name: ConnectionName | LibrarySecretName,
 ): Promise<string | null> {
   const snapshot = await db.doc(connectionKeyPath(uid, name)).get();
   if (!snapshot.exists) return null;
   return openSecret(uid, name, snapshot.data() as ConnectionSecretDoc);
 }
 
-export async function deleteConnectionSecret(uid: string, name: ConnectionName): Promise<void> {
+export async function deleteConnectionSecret(
+  uid: string,
+  name: ConnectionName | LibrarySecretName,
+): Promise<void> {
   await db.doc(connectionKeyPath(uid, name)).delete();
 }

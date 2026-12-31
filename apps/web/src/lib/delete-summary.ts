@@ -8,7 +8,7 @@ import type { DeleteReportsResponse } from './callables.js';
  * download came back a file short and the page said it had worked. A count with no reader is
  * the same defect either way round.
  */
-export function deleteSummary(result: DeleteReportsResponse): string {
+export function deleteSummary(result: DeleteReportsResponse, ownLibrary = false): string {
   const parts = [
     `Deleted ${result.deleted} report${result.deleted === 1 ? '' : 's'}`,
     `${result.filesRemoved} file${result.filesRemoved === 1 ? '' : 's'} removed`,
@@ -27,6 +27,7 @@ export function deleteSummary(result: DeleteReportsResponse): string {
       `${result.driveCopiesKept} Drive cop${result.driveCopiesKept === 1 ? 'y is' : 'ies are'} untouched`,
     );
   }
-  parts.push('the analysis and runs are kept, so re-rendering costs nothing');
+  // A visitor's analysis goes with the report: what they delete, this site does not keep.
+  if (!ownLibrary) parts.push('the analysis and runs are kept, so re-rendering costs nothing');
   return `${parts.join(' · ')}.`;
 }

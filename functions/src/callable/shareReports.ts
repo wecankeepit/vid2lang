@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { hasCurrentPdf, ReportKind, reportDocId, youtubeThumbnailUrl, type ReportDoc } from '@vid2lang/shared';
+import { LIBRARIES, hasCurrentPdf, ReportKind, reportDocId, youtubeThumbnailUrl, type ReportDoc } from '@vid2lang/shared';
 import { storage, db } from '../lib/firebase.js';
 import { requireAllowlisted } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
@@ -53,11 +53,19 @@ export const getSharedReports = onCall(CALLABLE_OPTIONS, async (request) => {
   const shareRef = db.collection('reportShares').doc(token);
   const share = (await shareRef.get()).data();
   if (!share) throw new HttpsError('not-found', 'This share link is unavailable.');
-  const owner = (await db.collection('users').doc(share.uid).get()).data();
-  if (!owner?.allowlisted) throw new HttpsError('not-found', 'This share link is unavailable.');
+  const own = share.library === true;
+  // A visitor's own library is theirs to share; the shared archive is the allowlist's.
+  const owner = own ? null : (await db.collection('users').doc(share.uid).get()).data();
+  if (!own && !owner?.allowlisted) throw new HttpsError('not-found', 'This share link is unavailable.');
   const writer = storageWriter();
-  const reports = await Promise.all((share.reportIds as string[]).map(async (id) => {
-    const report = (await db.collection('reports').doc(id).get()).data() as ReportDoc | undefined;
+  const collection = own
+    ? db.collection(LIBRARIES).doc(share.uid).collection('reports')
+    : db.collection('reports');
+  const ids = own
+    ? (await collection.where('videoId', '==', share.videoId).get()).docs.map((doc) => doc.id)
+    : (share.reportIds as string[]);
+  const reports = await Promise.all(ids.map(async (id) => {
+    const report = (await collection.doc(id).get()).data() as ReportDoc | undefined;
     if (!report || report.videoId !== share.videoId) return null;
     const markdown = await writer.readReport(report.storagePath);
     if (markdown === null) return null;
@@ -94,7 +102,7 @@ export const getSharedReportPdf = onCall(CALLABLE_OPTIONS, async (request) => {
   }
   const shareRef = db.collection('reportShares').doc(token);
   const share = (await shareRef.get()).data();
-  if (!share || !(await db.collection('users').doc(share.uid).get()).get('allowlisted')) {
+  if (!share || share.library === true || !(await db.collection('users').doc(share.uid).get()).get('allowlisted')) {
     throw new HttpsError('not-found', 'This shared PDF is unavailable.');
   }
   const id = reportDocId(share.videoId, kind.data);

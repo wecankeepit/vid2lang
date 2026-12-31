@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { COLLECTIONS, type RunDoc } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireAllowlisted, requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { db } from '../lib/firebase.js';
 import { queueWebReask } from '../lib/tasks.js';
@@ -106,7 +106,7 @@ export interface StartWebReaskResponse {
 export const startWebReask = onCall<StartWebReaskRequest, Promise<StartWebReaskResponse>>(
   CALLABLE_OPTIONS,
   async (request) => {
-    await requireAllowlisted(request);
+    await requireOwnerAccount(request);
 
     const { videoId, runId } = request.data ?? {};
     if (!videoId || !runId) {

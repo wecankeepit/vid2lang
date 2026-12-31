@@ -10,9 +10,15 @@ import ReportDetail from './routes/ReportDetail.js';
 import { WatchSubtitles } from './routes/WatchSubtitles.js';
 import Compare from './routes/Compare.js';
 import Settings from './routes/Settings.js';
+import OwnSettings from './routes/OwnSettings.js';
+import { useAuth } from './lib/auth.js';
 import ConnectOpenRouter from './routes/ConnectOpenRouter.js';
 import SharedReports from './routes/SharedReports.js';
 import NotFound from './routes/NotFound.js';
+
+function SettingsForThem() {
+  return useAuth().library ? <OwnSettings /> : <Settings />;
+}
 
 export function App() {
   return (
@@ -27,7 +33,7 @@ export function App() {
         <Route path="reports" element={<Reports />} />
         <Route path="reports/:videoId/:engine" element={<ReportDetail />} />
         <Route path="reports/:videoId/:engine/watch" element={<WatchSubtitles />} />
-        <Route path="settings" element={<Settings />} />
+        <Route path="settings" element={<SettingsForThem />} />
         <Route path="connect/openrouter" element={<ConnectOpenRouter />} />
         <Route path="compare" element={<Compare />} />
         <Route path="compare/:videoId" element={<Compare />} />

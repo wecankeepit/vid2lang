@@ -132,7 +132,7 @@ export interface UserSettings {
    * Monthly ceiling in USD, enforced per engine by both the Function and the worker.
    *
    * **This is an owner-level setting living on a per-user document, and the copy on a
-   * non-owner's document means nothing.** The family share one pot: `capForEngine` and
+   * non-owner's document means nothing.** All accounts share one pot: `capForEngine` and
    * `capFor` resolve through the account flagged `owner: true` and never read the caller's.
    * `onUserCreated` writes the default onto every account regardless, so other people's
    * documents each carry an inert `{gemini: 10, twelvelabs: 10}` that nothing reads and

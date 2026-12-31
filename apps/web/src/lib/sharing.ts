@@ -1,5 +1,6 @@
 import { httpsCallable } from 'firebase/functions';
 import { functions } from './firebase.js';
+import { callLibrary, inOwnLibrary } from './library.js';
 
 export interface SharedReport {
   engine: string;
@@ -15,6 +16,7 @@ export interface SharedReport {
 }
 
 export async function manageReportShare(videoId: string, action: 'get' | 'create' | 'revoke') {
+  if (inOwnLibrary()) return callLibrary<{ token: string | null }>('share', { videoId, op: action });
   if (!functions) throw new Error('Firebase is not configured.');
   return (await httpsCallable<{ videoId: string; action: string }, { token: string | null }>(
     functions, 'manageReportShare',

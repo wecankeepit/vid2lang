@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { watchUrl, eyesModelRates } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { BLOOMWINNOW_KEY, GEMINI_API_KEY } from '../lib/secrets.js';
 import { scrubGatewayIds } from '../lib/bloomwinnowVideo.js';
@@ -67,7 +67,7 @@ export interface PreviewEyesResponse extends EyesAnalyzeResult {
 export const previewEyes = onCall<PreviewEyesRequest, Promise<PreviewEyesResponse>>(
   { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY, BLOOMWINNOW_KEY], timeoutSeconds: 900, memory: '1GiB' },
   async (request) => {
-    await requireAllowlisted(request);
+    await requireOwnerAccount(request);
 
     const videoId = request.data?.videoId?.trim();
     if (!videoId || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {

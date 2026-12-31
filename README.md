@@ -35,6 +35,9 @@ workflow, and no guarantee of updates.
 - **packages/shared/**: types, schemas, prices, the prompt, and the report writer.
 - **worker/**: the Python program that runs on your own computer: downloads, transcripts, PDFs.
 - **aligner/**: an optional Cloud Run job that finds the exact time of each spoken word.
+- **box/**: the prompt box at the foot of the page, a function of its own that binds none of the site's keys. It is optional:
+  `box/.env.example` names its settings. It is told only the page's fixed words, never your videos, reports, searches or keys.
+- **annotations.json**, **apps/web/story.parts.json**: how the app came to be, shown behind small question marks, and where each mark stands.
 
 Some comments point to planning notes (`docs/PLAN.md` and others) that are not in this
 snapshot. Two kinds of tests are left out as well: those that contain real transcripts, and

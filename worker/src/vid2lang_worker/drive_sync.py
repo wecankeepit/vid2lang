@@ -66,7 +66,7 @@ def owner(db: Any) -> tuple[str, dict] | None:
     """The account whose Drive folder reports are copied into.
 
     Was `limit(1)`, on the grounds that a multi-user version would need a folder per user and
-    inventing that would be inventing a requirement. The requirement arrived — three family
+    inventing that would be inventing a requirement. The requirement arrived — three more
     members share the library — but only for the budget: Drive stays the owner's alone. So the
     selector had to become specific rather than first-found, because the worker holds *one*
     person's Google token and resolving somebody else's folder id against it is either a

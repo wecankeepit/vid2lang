@@ -25,6 +25,7 @@ import {
   showRouteToggle,
 } from '../lib/connections.js';
 import { setInferenceRoute, setSpendCap } from '../lib/connectionsWrite.js';
+import { ArchiveSwitch } from '../components/ArchiveSwitch.js';
 import { useAuth } from '../lib/auth.js';
 import {
   chooseDriveFolder,
@@ -114,7 +115,7 @@ function DriveFolder() {
   if (!isOwner) {
     return (
       <>
-        <h2>Google Drive</h2>
+        <h2 data-public>Google Drive</h2>
         <p className="muted">
           Reports are copied to the Google Drive of the account that owns this library, not to
           yours. This library is shared, so there is one destination rather than one each —
@@ -127,7 +128,7 @@ function DriveFolder() {
 
   return (
     <>
-      <h2>Google Drive</h2>
+      <h2 data-public>Google Drive</h2>
       <p className="muted">
         Every report&rsquo;s PDF is copied into this folder, laid out by channel like{' '}
         <code>~/vid2lang/reports</code>. Choosing one copies what is already in the archive as
@@ -297,7 +298,7 @@ function Connections() {
 
   return (
     <>
-      <h2>AI connections</h2>
+      <h2 data-public data-part="own-keys">AI connections</h2>
       <p className="muted">{bucketSentence(bucket)}</p>
       {error ? <p className="error">{error}</p> : null}
 
@@ -477,13 +478,14 @@ export default function Settings() {
 
   return (
     <section className="page">
-      <h1>Settings</h1>
+      <h1 data-public data-part="settings">Settings</h1>
+      <ArchiveSwitch />
 
       <Connections />
 
       <DriveFolder />
 
-      <h2>API keys</h2>
+      <h2 data-public>API keys</h2>
       <p className="muted">
         For scripts, the <code>vid2lang</code> CLI and the MCP server. A key acts as you: the
         allowlist, the monthly spend caps and the batch cap all apply exactly as they do here.

@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import type { Engine } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { GEMINI_API_KEY } from '../lib/secrets.js';
 
@@ -28,7 +28,7 @@ export interface RunGeminiArmResponse {
 export const runGeminiArm = onCall<RunGeminiArmRequest, Promise<RunGeminiArmResponse>>(
   { ...CALLABLE_OPTIONS, secrets: [GEMINI_API_KEY], timeoutSeconds: 540, memory: '1GiB' },
   async (request) => {
-    await requireAllowlisted(request);
+    await requireOwnerAccount(request);
     const videoId = request.data?.videoId;
     if (!videoId) throw new HttpsError('invalid-argument', 'videoId is required');
 

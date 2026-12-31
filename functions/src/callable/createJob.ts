@@ -23,7 +23,7 @@ import {
   type SourceType,
   type VideoDoc,
 } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { YOUTUBE_API_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
@@ -609,7 +609,7 @@ export async function createJobForCaller(
 export const createJob = onCall<CreateJobRequest, Promise<CreateJobResponse>>(
   { ...CALLABLE_OPTIONS, secrets: [YOUTUBE_API_KEY], timeoutSeconds: 120 },
   async (request) => {
-    const uid = await requireAllowlisted(request);
+    const uid = await requireOwnerAccount(request);
     return createJobForCaller(uid, request.data);
   },
 );

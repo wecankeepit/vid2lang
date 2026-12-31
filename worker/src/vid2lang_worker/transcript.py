@@ -56,6 +56,8 @@ SOURCES = (
     # Made by asking bloomwinnow's audio route (a subscription seat, last a capped paid call).
     # Which seat or model answered each part is on `Transcript.transcription`, not in the name.
     "bloomwinnow_audio",
+    # Written only by the visitors' lane in functions/src/library; never by this worker.
+    "gemini_transcribed",
 )
 
 #: Preferred caption languages, in order. English first because that is what this archive is

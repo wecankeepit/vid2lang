@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReportKind } from '@vid2lang/shared';
 import { deleteReports, messageFor } from '../lib/callables.js';
 import { deleteSummary } from '../lib/delete-summary.js';
+import { inOwnLibrary } from '../lib/library.js';
 
 /**
  * The confirmation, in one place, because the words are the feature.
@@ -45,6 +46,12 @@ export function DeleteReportsDialog({
         know what it costs to have been wrong, and the answer is genuinely "nothing" — but
         only because the analysis stays, and that is not guessable from the word delete.
       */}
+      {inOwnLibrary() ? (
+        <p>
+          The report and its analysis are removed from this site, with the transcript when it was
+          the video&rsquo;s last report, and a shared link no longer shows it. Making it again is a new run on your own Gemini key.
+        </p>
+      ) : (
       <ul className="confirm-detail">
         <li>
           <strong>Removed:</strong> the report and its rendered Markdown and PDF.
@@ -58,6 +65,7 @@ export function DeleteReportsDialog({
           they are.
         </li>
       </ul>
+      )}
       <ul className="confirm-list">
         {reports.slice(0, 8).map((report) => (
           <li key={report.id}>
@@ -81,7 +89,7 @@ export function DeleteReportsDialog({
             setBusy(true);
             setError(null);
             deleteReports(reports.map((r) => ({ videoId: r.videoId, engine: r.engine })))
-              .then((result) => onDeleted(deleteSummary(result), reports))
+              .then((result) => onDeleted(deleteSummary(result, inOwnLibrary()), reports))
               // The dialog stays open on failure, with the reason in it. Closing would leave
               // somebody looking at an unchanged list with no idea whether it had worked.
               .catch((err) => setError(messageFor(err)))

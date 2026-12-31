@@ -186,7 +186,7 @@ def spent_this_month_usd(
 def cap_for(db: firestore.Client, engine: str) -> float:
     """The owner's cap.
 
-    Pinned to one account on purpose: the family share a pot rather than each holding a
+    Pinned to one account on purpose: the accounts share a pot rather than each holding a
     budget, so the spend is summed across everyone and the ceiling comes from one place. This
     read the first *allowlisted* account, which was the same thing while there was one of them.
     """

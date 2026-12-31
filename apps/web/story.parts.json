@@ -1,0 +1,22 @@
+{
+  "parts": {
+    "title": { "at": ".brand, .panel h1", "side": "after", "name": "vid2lang", "whole": true },
+    "prompt-box": { "at": "wikiware-box .spot", "side": "after", "name": "the box at the bottom", "control": true, "corner": false },
+    "sign-in": { "at": "[data-part=sign-in]", "side": "after", "name": "signing in" },
+    "new-job": { "at": "[data-part=new-job]", "side": "after", "name": "starting a new job" },
+    "engines": { "at": "[data-part=engines]", "side": "after", "name": "the choice of what to produce" },
+    "prompt": { "at": "#prompts-heading", "side": "after", "name": "showing what is sent to a model" },
+    "jobs": { "at": "[data-part=jobs]", "side": "after", "name": "the list of jobs" },
+    "reports": { "at": "[data-part=reports]", "side": "after", "name": "the list of reports" },
+    "report": { "at": ".report-header h1", "side": "after", "name": "the report" },
+    "watch": { "at": "[data-part=watch]", "side": "after", "name": "watching with subtitles" },
+    "sharing": { "at": "[data-part=sharing]", "side": "after", "name": "sharing a report" },
+    "search": { "at": "[data-part=search]", "side": "after", "name": "the search" },
+    "compare": { "at": "[data-part=compare]", "side": "after", "name": "comparing two reports" },
+    "settings": { "at": "[data-part=settings]", "side": "after", "name": "the settings" },
+    "own-keys": { "at": "[data-part=own-keys]", "side": "after", "name": "using it with one's own keys" },
+    "worker": { "name": "the part that runs on one's own computer" },
+    "privacy": { "name": "what stays private" },
+    "cost": { "name": "what it costs" }
+  }
+}

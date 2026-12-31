@@ -43,3 +43,6 @@ export { onUserCreated, onUserSignedIn } from './triggers/onUserCreated.js';
 export { manageReportShare, getSharedReports, getSharedReportPdf } from './callable/shareReports.js';
 export { previewEyes } from './callable/previewEyes.js';
 export { shapeParagraphs } from './callable/shapeParagraphs.js';
+
+// The product for a person who brings their own keys. Closed until `config/library` opens it.
+export { library, onLibraryRun, onLibraryWindow } from './library/index.js';

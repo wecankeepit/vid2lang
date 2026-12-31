@@ -303,7 +303,7 @@ export function AgenticTranscript({
   return (
     <section className="agentic-transcript">
       <div className="transcript-controls">
-        <h2>Transcript</h2>
+        <h2 data-public>Transcript</h2>
         <label>
           <input
             type="checkbox"

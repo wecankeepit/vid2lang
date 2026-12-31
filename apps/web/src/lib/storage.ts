@@ -9,6 +9,7 @@ import {
 } from '@vid2lang/shared';
 import type { ReportKind } from '@vid2lang/shared';
 import { storage } from './firebase.js';
+import { shelfPath } from './library.js';
 
 /**
  * Reading artifacts out of Cloud Storage.
@@ -90,7 +91,7 @@ export async function readAnalysis(
   engine: ReportKind,
   runId: string,
 ): Promise<StoredAnalysisResult | null> {
-  const raw = await readText(analysisStoragePath(videoId, engine, runId));
+  const raw = await readText(shelfPath(analysisStoragePath(videoId, engine, runId)));
   if (raw === null) return null;
   // Read with the tolerant schema, like every other reader. The strict one is the contract
   // an engine is prompted against; applying it here made the compare view throw for every
@@ -103,7 +104,7 @@ export async function readAnalysis(
 }
 
 export async function readTranscript(videoId: string): Promise<Transcript | null> {
-  const raw = await readText(transcriptStoragePath(videoId));
+  const raw = await readText(shelfPath(transcriptStoragePath(videoId)));
   if (raw === null) return null;
   const parsed = Transcript.safeParse(JSON.parse(raw));
   return parsed.success ? parsed.data : null;
@@ -115,7 +116,7 @@ export async function readEyes(
   kind: ReportKind,
   runId: string,
 ): Promise<StoredEyesResult | null> {
-  const raw = await readText(eyesStoragePath(videoId, kind, runId));
+  const raw = await readText(shelfPath(eyesStoragePath(videoId, kind, runId)));
   if (raw === null) return null;
   const parsed = StoredEyesResult.safeParse(JSON.parse(raw));
   return parsed.success ? parsed.data : null;

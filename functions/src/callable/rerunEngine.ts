@@ -12,7 +12,7 @@ import {
   type TaskDoc,
   type VideoDoc,
 } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { db } from '../lib/firebase.js';
 import { clearVideoBlock } from '../lib/contentBlock.js';
@@ -43,7 +43,7 @@ export interface RerunEngineResponse {
 export const rerunEngine = onCall<RerunEngineRequest, Promise<RerunEngineResponse>>(
   { ...CALLABLE_OPTIONS, timeoutSeconds: 60 },
   async (request) => {
-    const uid = await requireAllowlisted(request);
+    const uid = await requireOwnerAccount(request);
     const placement = await placementFor(uid);
 
     const videoId = request.data?.videoId?.trim();

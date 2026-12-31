@@ -17,9 +17,9 @@ the key store is never read, and KMS is never called. A test holds that, and the
 hold the rest.
 
 A user is found by the task's `uid`. A task with none (every task today, because the data model
-is not per-user yet) is the deployment's owner. The lookup is tolerant: if the owner or the user
-document cannot be read, the answer is the router that was passed in, which is the direction
-that costs nothing.
+is not per-user yet) is the deployment's owner, and if the owner cannot be read it still gets the
+router that was passed in. A task that names a user who cannot be read gets none: the router
+passed in is the owner's, and nobody else may reach it.
 """
 
 from __future__ import annotations
@@ -253,7 +253,9 @@ def router_for(
         given = None
     found_uid, user = _user_of(db, uid)
     if user is None:
-        return given
+        #: `given` holds the owner's seats. A task that names somebody we cannot read may not
+        #: be the owner's, so it gets none; one that names nobody is the owner's by definition.
+        return given if uid is None else None
     plan = plan_for(user, uid=found_uid, now=now, machine_online=machine_online)
     #: The deployment's bloomwinnow key is the owner's. Another user's bloomwinnow is their own
     #: connection (a later stage); until it exists, their asks never ride on the owner's seats.

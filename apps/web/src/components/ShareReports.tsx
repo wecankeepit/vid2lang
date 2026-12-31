@@ -27,7 +27,7 @@ export function ShareReports({ videoId }: { videoId: string }) {
     finally { setBusy(false); }
   }
   return <>
-    <button type="button" onClick={() => dialog.current?.showModal()}>Share</button>
+    <button type="button" data-public data-part="sharing" onClick={() => dialog.current?.showModal()}>Share</button>
     <dialog ref={dialog} className="share-dialog" aria-labelledby="share-title">
       <h2 id="share-title">Share this video’s reports</h2>
       <p>Anyone with the link can read this video’s existing reports without signing in. Updates to those reports appear here too.</p>

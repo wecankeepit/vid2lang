@@ -7,12 +7,12 @@ import { formatUsd } from '../lib/format.js';
 export default function Jobs() {
   const { data: jobs, loading, error } = useJobs();
 
-  if (loading) return <section className="page"><h1>Jobs</h1><p className="muted">Loading…</p></section>;
-  if (error) return <section className="page"><h1>Jobs</h1><p className="error">{error}</p></section>;
+  if (loading) return <section className="page"><h1 data-public data-part="jobs">Jobs</h1><p className="muted">Loading…</p></section>;
+  if (error) return <section className="page"><h1 data-public data-part="jobs">Jobs</h1><p className="error">{error}</p></section>;
 
   return (
     <section className="page wide">
-      <h1>Jobs</h1>
+      <h1 data-public data-part="jobs">Jobs</h1>
       {!jobs?.length ? (
         <p className="muted">
           No jobs yet. <Link to="/jobs/new">Start one</Link>.

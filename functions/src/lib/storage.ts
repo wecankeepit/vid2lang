@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { logger } from 'firebase-functions';
 import {
+  LIBRARIES,
   analysisStoragePath,
   eyesStoragePath,
   StoredAnalysisResult,
@@ -47,6 +48,14 @@ export class CloudStorageWriter implements StorageWriter {
     await bucket.file(latestPath).save(body, options);
 
     return { path, latestPath, bytes: body.byteLength };
+  }
+
+  async writeObject(path: string, body: string, contentType: string): Promise<void> {
+    await this.bucket().file(path).save(Buffer.from(body, 'utf8'), { contentType });
+  }
+
+  async deleteLibrary(uid: string): Promise<void> {
+    await this.bucket().deleteFiles({ prefix: libraryPrefix(uid) });
   }
 
   async readReport(path: string): Promise<string | null> {
@@ -134,6 +143,12 @@ export class CloudStorageWriter implements StorageWriter {
   }
 }
 
+/** The one prefix `deleteLibrary` may empty. A uid with a slash in it would reach another's. */
+function libraryPrefix(uid: string): string {
+  if (!/^[\w-]{1,128}$/.test(uid)) throw new Error('refusing to delete: not a uid');
+  return `${LIBRARIES}/${uid}/`;
+}
+
 export class LocalStorageWriter implements StorageWriter {
   readonly kind = 'local' as const;
   readonly root: string;
@@ -168,6 +183,16 @@ export class LocalStorageWriter implements StorageWriter {
     logger.debug('wrote report to disk', { root: this.root, path });
 
     return { path, latestPath, bytes: body.byteLength };
+  }
+
+  async writeObject(path: string, body: string): Promise<void> {
+    const full = this.localPath(path);
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, body, 'utf8');
+  }
+
+  async deleteLibrary(uid: string): Promise<void> {
+    await rm(this.localPath(libraryPrefix(uid)), { recursive: true, force: true });
   }
 
   async readReport(path: string): Promise<string | null> {

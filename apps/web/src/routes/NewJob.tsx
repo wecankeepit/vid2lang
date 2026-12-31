@@ -1,8 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  LIBRARY_BATCH_CAP,
   billingEngine,
   estimateJobUsd,
+  estimateLibraryUsd,
   jobBatchCap,
   isFreeOnly,
   isPaidKind,
@@ -12,6 +14,8 @@ import {
   UPLOAD_EXTENSIONS,
   type Engine,
   type ReportKind as Kind,
+  type LibraryKind,
+  type LibraryUpload,
   type UploadItem,
   SELECTABLE_REPORT_KINDS,
 } from '@vid2lang/shared';
@@ -22,7 +26,9 @@ import {
   type ExpandUrlResponse,
   type ExpandedVideo,
 } from '../lib/callables.js';
+import { ArchiveSwitch } from '../components/ArchiveSwitch.js';
 import { useAuth } from '../lib/auth.js';
+import { MissingKeys } from '../components/MissingKeys.js';
 import { PromptDisclosure } from '../components/PromptDisclosure.js';
 import { formatBytes, prepare, upload, type PendingUpload } from '../lib/uploads.js';
 import { formatDate, formatDuration, formatTotalDuration, formatUsd } from '../lib/format.js';
@@ -40,11 +46,13 @@ const SELECTABLE_KINDS = SELECTABLE_REPORT_KINDS;
 
 export default function NewJob() {
   const navigate = useNavigate();
-  const { profile } = useAuth();
+  const { user, profile, library, reportLanguage } = useAuth();
 
   const [url, setUrl] = useState('');
   const [engines, setEngines] = useState<Kind[]>(['gemini']);
-  const batchCap = jobBatchCap(engines, profile?.settings?.batchCap);
+  const batchCap = library ? LIBRARY_BATCH_CAP : jobBatchCap(engines, profile?.settings?.batchCap);
+  /** A visitor's library only: the person says it is mostly slides, and pays for fewer frames. */
+  const [slides, setSlides] = useState(false);
   /**
    * Whether a free job should also transcribe the audio (the request field keeps its old
    * name, `whisper`; it no longer selects a model).
@@ -122,6 +130,19 @@ export default function NewJob() {
     }
     return total;
   }, [engines, selectedVideos, analysed]);
+
+  /** The same for a visitor's library, where every kind runs on their own key, free included. */
+  const ownEstimate = useMemo(() => {
+    let total = 0;
+    for (const video of selectedVideos) {
+      const done = analysed.get(video.videoId) ?? [];
+      for (const engine of engines) {
+        if (done.includes(engine)) continue;
+        total += estimateLibraryUsd(engine as LibraryKind, video.durationSeconds, { slides });
+      }
+    }
+    return total;
+  }, [engines, selectedVideos, analysed, slides]);
 
   /** Selected videos with nothing left to do. Worth saying before the button is pressed. */
   const nothingToDo = useMemo(
@@ -201,6 +222,7 @@ export default function NewJob() {
         videoIds: selectedVideos.map((v) => v.videoId),
         engines,
         whisper,
+        slides,
       });
       navigate(`/jobs/${result.jobId}`);
     } catch (err) {
@@ -211,7 +233,7 @@ export default function NewJob() {
   }
 
   function addFiles(chosen: FileList | File[] | null) {
-    const uid = profile?.uid;
+    const uid = user?.uid;
     if (!uid || !chosen) return;
     setError(null);
     const prepared = Array.from(chosen).map((file) => prepare(file, uid));
@@ -236,7 +258,7 @@ export default function NewJob() {
     setBusy('uploading');
     setError(null);
 
-    const uploaded: UploadItem[] = [];
+    const uploaded: (UploadItem | LibraryUpload)[] = [];
     for (const pending of ready) {
       setFiles((c) =>
         c.map((f) => (f.key === pending.key ? { ...f, status: 'uploading', progress: 0 } : f)),
@@ -269,7 +291,11 @@ export default function NewJob() {
     }
 
     try {
-      const result = await createJob({ videoIds: [], uploads: uploaded });
+      const result = await createJob(
+        library
+          ? { videoIds: [], uploads: uploaded as LibraryUpload[], engines, slides }
+          : { videoIds: [], uploads: uploaded as UploadItem[] },
+      );
       navigate(`/jobs/${result.jobId}`);
     } catch (err) {
       // The files are in the bucket but no job exists. Said plainly, because the retention
@@ -304,7 +330,10 @@ export default function NewJob() {
 
   return (
     <section className="page wide">
-      <h1>New job</h1>
+      <h1 data-public data-part="new-job">New job</h1>
+      <ArchiveSwitch />
+
+      <MissingKeys names={['gemini', 'youtube']} />
 
       <form onSubmit={onPreview} className="url-form">
         <input
@@ -345,11 +374,13 @@ export default function NewJob() {
               e.target.value = '';
             }}
           />
-          <span>…or drop video and audio files here to analyse them from your own disk.</span>
+          <span data-public>…or drop video and audio files here to analyse them from your own disk.</span>
         </label>
         <p className="muted small">
-          {UPLOAD_EXTENSIONS.join(', ')} · up to 2 GB each · the file is deleted after
-          processing; the report is kept
+          {UPLOAD_EXTENSIONS.join(', ')} · up to 2 GB each ·{' '}
+          {library
+            ? 'sent straight to Google under your own key, and deleted there once its reports are done'
+            : 'the file is deleted after processing; the report is kept'}
         </p>
       </div>
 
@@ -386,7 +417,9 @@ export default function NewJob() {
           </table>
           <button
             type="button"
-            disabled={busy !== null || !files.some((f) => f.status === 'ready')}
+            disabled={
+              busy !== null || !files.some((f) => f.status === 'ready') || (library !== null && !engines.length)
+            }
             onClick={onUpload}
           >
             {busy === 'uploading'
@@ -394,13 +427,17 @@ export default function NewJob() {
               : `Analyse ${files.filter((f) => f.status === 'ready').length} file(s)`}
           </button>
           <p className="muted small">
-            Cost is not known until the worker reads each file&rsquo;s duration.
+            {library
+              ? 'Makes the reports ticked below. Google bills your own account by the length of ' +
+                'each file, which is not known until Google has read it: an hour costs about ' +
+                `${formatUsd(engines.reduce((sum, e) => sum + estimateLibraryUsd(e as LibraryKind, 3600, { slides }), 0))}.`
+              : 'Cost is not known until the worker reads each file’s duration.'}
           </p>
         </div>
       ) : null}
 
       <fieldset className="engines">
-        <legend>What to produce</legend>
+        <legend data-public data-part="engines">What to produce</legend>
         {SELECTABLE_KINDS.map((engine) => (
           <label key={engine}>
             <input
@@ -408,16 +445,39 @@ export default function NewJob() {
               checked={engines.includes(engine)}
               onChange={() => toggleEngine(engine)}
             />
-            {reportKindLabel(engine)}
-            {engine === 'free' ? ' (no analysis)' : ''}
+            {library && engine === 'free'
+              ? 'Transcript only'
+              : `${reportKindLabel(engine)}${engine === 'free' ? ' (no analysis)' : ''}`}
           </label>
         ))}
         {engines.length === 0 ? <span className="warn">Select at least one.</span> : null}
       </fieldset>
 
-      {engines.includes('free') ? (
+      {library ? (
         <fieldset className="engines">
-          <legend>Free reports</legend>
+          <legend>The picture</legend>
+          <label>
+            <input type="checkbox" checked={slides} onChange={() => setSlides((on) => !on)} />
+            Mostly slides or still pictures
+          </label>
+          <span className="muted small">
+            Sends Gemini a fifth of the frames, which costs you less. Leave it off for anything
+            that moves.
+          </span>
+        </fieldset>
+      ) : null}
+
+      {library && engines.includes('free') ? (
+        <p className="muted small">
+          A transcript-only report has the title, the description and what was said, with no summary
+          or description of the picture. Gemini still listens to the video to write the words down,
+          on your key.
+        </p>
+      ) : null}
+
+      {!library && engines.includes('free') ? (
+        <fieldset className="engines">
+          <legend data-public>Free reports</legend>
           <p className="muted small">
             A free report has the title, the uploader&rsquo;s description, the transcript and
             the timestamps &mdash; and no summary, topics, visual description, style notes or
@@ -515,11 +575,17 @@ export default function NewJob() {
 
           <div className="submit-bar">
             <div className="estimate">
-              {engines.filter(isPaidKind).map((engine) => (
-                <span key={engine}>
-                  {reportKindLabel(engine)}: <strong>{formatUsd(estimate[engine])}</strong>
+              {library ? (
+                <span>
+                  About <strong>{formatUsd(ownEstimate)}</strong>
                 </span>
-              ))}
+              ) : (
+                engines.filter(isPaidKind).map((engine) => (
+                  <span key={engine}>
+                    {reportKindLabel(engine)}: <strong>{formatUsd(estimate[engine])}</strong>
+                  </span>
+                ))
+              )}
               <span className="muted">
                 {nothingToDo ? (
                   <span className="muted small">
@@ -527,7 +593,9 @@ export default function NewJob() {
                     skipped &mdash; re-run from the report to do one again.{' '}
                   </span>
                 ) : null}
-                {allFree
+                {library
+                  ? 'billed by Google to your own Gemini key; an estimate, before the job runs'
+                  : allFree
                   ? /*
                      * Not "nothing is charged", which is what this said and which is false.
                      * A free report is assembled without a model — and every job queues a
@@ -559,7 +627,7 @@ export default function NewJob() {
             {overCap ? (
               <span className="error">
                 Over the {batchCap}-video cap. Deselect {selectedVideos.length - batchCap}
-                {isFreeOnly(engines) ? ' videos.' : ' videos or raise the cap in settings.'}
+                {library || isFreeOnly(engines) ? ' videos.' : ' videos or raise the cap in settings.'}
               </span>
             ) : null}
             <button
@@ -575,7 +643,8 @@ export default function NewJob() {
               rather than as another control to get past. */}
           <PromptDisclosure
             engines={engines}
-            reportLanguage={profile?.settings?.reportLanguage ?? 'en'}
+            reportLanguage={reportLanguage}
+            ownLibrary={library !== null}
           />
         </>
       ) : null}

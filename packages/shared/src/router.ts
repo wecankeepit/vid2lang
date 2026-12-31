@@ -1,3 +1,4 @@
+import type { LibrarySecretName } from './library.js';
 import { z } from 'zod';
 
 /**
@@ -13,8 +14,7 @@ import { z } from 'zod';
  * Modelled on bloomwinnow's general-ask draft (`docs/general-ask-draft.md` in that repo),
  * so the day it ships the mapping is a rename and not a redesign. Two differences, both
  * deliberate: the level is a word here (`fast` | `standard` | `best`; bloomwinnow accepts
- * those as aliases of 1, 3 and 5), and `crowd: 'judge'` is not in the type at all (the owner,
- * 2026-12-19: "leave it out").
+ * those as aliases of 1, 3 and 5), and `crowd: 'judge'` is not in the type at all.
  */
 
 // ── the ask ──────────────────────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ export type ConnectionName = 'openrouter' | 'bloomwinnow';
 export const CONNECTION_NAMES: readonly ConnectionName[] = ['openrouter', 'bloomwinnow'];
 
 /** Where a connection's key reference lives. Server-only: the rules close it to every client. */
-export function connectionKeyPath(uid: string, name: ConnectionName): string {
+export function connectionKeyPath(uid: string, name: ConnectionName | LibrarySecretName): string {
   return `users/${uid}/connectionKeys/${name}`;
 }
 

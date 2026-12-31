@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  collection,
   collectionGroup,
   doc,
   getCountFromServer,
@@ -13,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import {
   COLLECTIONS,
+  LIBRARY_RUNS,
   type ReportKind,
   reportDocId,
   type Engine,
@@ -23,6 +23,7 @@ import {
 } from '@vid2lang/shared';
 import { db } from './firebase.js';
 import { useAuth } from './auth.js';
+import { inOwnLibrary, shelf } from './library.js';
 
 /**
  * Live reads. Everything the app displays is written by Cloud Functions and the worker, so
@@ -50,7 +51,7 @@ export function useJobs(max = 50): Loadable<(JobDoc & { id: string })[]> {
       return;
     }
     const q = query(
-      collection(db, COLLECTIONS.jobs),
+      shelf(db, COLLECTIONS.jobs),
       where('ownerUid', '==', user.uid),
       orderBy('createdAt', 'desc'),
       limit(max),
@@ -71,7 +72,7 @@ export function useJob(jobId: string | undefined): Loadable<JobDoc & { id: strin
   useEffect(() => {
     if (!db || !jobId) return;
     return onSnapshot(
-      doc(db, COLLECTIONS.jobs, jobId),
+      doc(shelf(db, COLLECTIONS.jobs), jobId),
       (snapshot) =>
         setState({
           data: snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as JobDoc & { id: string }) : null,
@@ -100,7 +101,7 @@ export function useVideos(videoIds: string[] | undefined): Loadable<Record<strin
     const accumulated: Record<string, VideoDoc> = {};
     const unsubscribes = chunks.map((ids) =>
       onSnapshot(
-        query(collection(db!, COLLECTIONS.videos), where('videoId', 'in', ids)),
+        query(shelf(db!, COLLECTIONS.videos), where('videoId', 'in', ids)),
         (snapshot) => {
           for (const document of snapshot.docs) {
             accumulated[document.id] = document.data() as VideoDoc;
@@ -145,7 +146,7 @@ export function useReportsFor(
     const perChunk = new Map<number, (ReportDoc & { id: string })[]>();
     const unsubscribes = chunks.map((ids, index) =>
       onSnapshot(
-        query(collection(db!, COLLECTIONS.reports), where('videoId', 'in', ids)),
+        query(shelf(db!, COLLECTIONS.reports), where('videoId', 'in', ids)),
         (snapshot) => {
           // Replaced per chunk rather than accumulated, because a deletion is a *removal*
           // from a snapshot and an accumulator has no way to express that — the row would
@@ -169,7 +170,11 @@ export function useJobRuns(jobId: string | undefined): Loadable<(RunDoc & { vide
 
   useEffect(() => {
     if (!db || !jobId) return;
-    const q = query(collectionGroup(db, COLLECTIONS.runs), where('jobId', '==', jobId));
+    const q = query(
+      // A visitor's runs are one flat collection that carries the video's id.
+      inOwnLibrary() ? shelf(db, LIBRARY_RUNS) : collectionGroup(db, COLLECTIONS.runs),
+      where('jobId', '==', jobId),
+    );
     return onSnapshot(
       q,
       (snapshot) =>
@@ -177,7 +182,7 @@ export function useJobRuns(jobId: string | undefined): Loadable<(RunDoc & { vide
           data: snapshot.docs.map((d) => ({
             ...(d.data() as RunDoc),
             // runs live at videos/{videoId}/runs/{runId}; the parent is the video.
-            videoId: d.ref.parent.parent?.id ?? '',
+            videoId: inOwnLibrary() ? (d.get('videoId') as string) : (d.ref.parent.parent?.id ?? ''),
           })),
           loading: false,
           error: null,
@@ -227,7 +232,7 @@ export function useReports(max = REPORT_PAGE_SIZE): Loadable<ReportList> {
 
   useEffect(() => {
     if (!db) return;
-    const all = collection(db, COLLECTIONS.reports);
+    const all = shelf(db, COLLECTIONS.reports);
     const q = query(all, orderBy('generatedAt', 'desc'), limit(max));
 
     // One aggregate read, not a second subscription: the true count changes rarely and
@@ -292,7 +297,7 @@ export function useReport(
   useEffect(() => {
     if (!db || !videoId || !engine) return;
     return onSnapshot(
-      doc(db, COLLECTIONS.reports, reportDocId(videoId, engine)),
+      doc(shelf(db, COLLECTIONS.reports), reportDocId(videoId, engine)),
       (snapshot) =>
         setState({
           data: snapshot.exists() ? (snapshot.data() as ReportDoc) : null,
@@ -314,7 +319,7 @@ export function useReportPair(
 
   useEffect(() => {
     if (!db || !videoId) return;
-    const q = query(collection(db!, COLLECTIONS.reports), where('videoId', '==', videoId));
+    const q = query(shelf(db!, COLLECTIONS.reports), where('videoId', '==', videoId));
     return onSnapshot(
       q,
       (snapshot) => {

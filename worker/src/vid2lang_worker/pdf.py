@@ -258,6 +258,7 @@ def markdown_to_html(markdown: str, title: str = "report", thumbnail: str | None
             "gemini_nonverbatim": "engine's own words",
             # Mirrors `transcriptSourceLabel` in packages/shared.
             "bloomwinnow_audio": "Subscription transcription",
+            "gemini_transcribed": "written down by Gemini",
         }.get(source, source)
     )
     metadata = " · ".join(

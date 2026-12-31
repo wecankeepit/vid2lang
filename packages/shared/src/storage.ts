@@ -24,6 +24,12 @@ export interface StorageWriter {
    */
   writeReport(input: WriteReportInput): Promise<WrittenReport>;
 
+  /** Any object at any path. What a visitor's own library writes through, under its prefix. */
+  writeObject(path: string, body: string, contentType: string): Promise<void>;
+
+  /** Remove everything under a visitor's prefix. Refuses any path outside `libraries/{uid}/`. */
+  deleteLibrary(uid: string): Promise<void>;
+
   /** Read a report back, for the viewer and the compare view. Null if it is not there. */
   readReport(path: string): Promise<string | null>;
 

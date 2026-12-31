@@ -103,7 +103,7 @@ export async function eyesSpentThisMonthUsd(engine: Engine, now: Date = new Date
 /**
  * The cap from the owner's settings.
  *
- * The cap is pinned to one account deliberately: the family share a pot rather than each
+ * The cap is pinned to one account deliberately: the accounts share a pot rather than each
  * holding a budget, so `spentThisMonthUsd` sums across every owner and the ceiling comes from
  * one place. This used to read the first allowlisted account, which was the same thing while
  * there was one of them and an arbitrary choice once there were four.

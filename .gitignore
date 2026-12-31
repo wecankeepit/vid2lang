@@ -36,3 +36,6 @@ worker/.venv/
 # functions deploy artifact (built by functions/scripts/build.mjs)
 functions/dist/
 .secret.local
+
+# made by apps/web's "story" step
+apps/web/public/story.json

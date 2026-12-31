@@ -34,6 +34,12 @@ export const TranscriptSource = z.enum([
    * `whisper_*`, which it is not). Verbatim speech, like Whisper's.
    */
   'bloomwinnow_audio',
+  /**
+   * Written down by Gemini listening to the video, in ten-minute windows, on the key of the
+   * person who asked. What a visitor's own library gets in place of YouTube's caption track,
+   * which YouTube does not serve to a data centre.
+   */
+  'gemini_transcribed',
 ]);
 export type TranscriptSource = z.infer<typeof TranscriptSource>;
 
@@ -56,6 +62,8 @@ export function transcriptSourceLabel(source: TranscriptSource | string | null):
       return "engine's own words";
     case 'bloomwinnow_audio':
       return 'Subscription transcription';
+    case 'gemini_transcribed':
+      return 'written down by Gemini';
     case null:
     case undefined:
       return '—';

@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions';
 import { COLLECTIONS, type CaptionHit, type ChannelHit, type SearchPage } from '@vid2lang/shared';
-import { requireAllowlisted } from '../lib/auth.js';
+import { requireOwnerAccount } from '../lib/auth.js';
 import { CALLABLE_OPTIONS } from '../lib/options.js';
 import { FILMOT_RAPIDAPI_KEY } from '../lib/secrets.js';
 import { db } from '../lib/firebase.js';
@@ -82,7 +82,7 @@ export async function searchSubtitlesForCaller(
 export const filmotSearch = onCall<FilmotSearchRequest, Promise<FilmotSearchResponse>>(
   { ...CALLABLE_OPTIONS, secrets: [FILMOT_RAPIDAPI_KEY], timeoutSeconds: 60 },
   async (request) => {
-    const uid = await requireAllowlisted(request);
+    const uid = await requireOwnerAccount(request);
     return searchSubtitlesForCaller(uid, request.data);
   },
 );
