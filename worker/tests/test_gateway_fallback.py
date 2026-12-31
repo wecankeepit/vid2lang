@@ -238,7 +238,7 @@ class TestTheAccountIdStaysOut:
     def test_the_live_message_loses_the_id_and_keeps_the_sentence(self) -> None:
         scrubbed = bv.scrub_gateway_ids(LIVE_400["error"]["message"])
         assert scrubbed == "no sealed copy of account google-[account] from onebrowser"
-        assert "77069c3b" not in scrubbed
+        assert "0a1b2c3d" not in scrubbed
 
     def test_every_id_goes_not_only_the_first(self) -> None:
         assert (
